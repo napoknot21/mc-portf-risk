@@ -25,18 +25,14 @@ def load_csv_data_file (
 
     data_file = os.path.join(dir_abs_path, filename)
 
-    if data_file is None :
-
-        print("[-] No data file path provided to load CSV data file.")
-        return None
-
     if not os.path.exists(data_file) :
-        
-        print("[-] Data file not found.")
+
+        print(f"[-] Data file not found: {data_file}")
         return None
 
     schema_overrides = DATA_SCHEMA_OVERRIDES if schema_overrides is None else schema_overrides
 
-    dataframe = pl.read_csv(data_file, schema_overrides=schema_overrides)
+    # Sorted by date so that shift(1) in the returns is always the previous day
+    dataframe = pl.read_csv(data_file, schema_overrides=schema_overrides).sort("Date")
 
     return dataframe

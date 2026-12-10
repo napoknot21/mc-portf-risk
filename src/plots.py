@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import numpy as np
 import polars as pl
 import scipy.stats as stats
@@ -11,53 +12,7 @@ from typing import Optional, Dict
 from src.config import PLOTS_DIRECTORY_ABS_PATH
 
 
-def plot_histogram_returns (
-
-        pnl_df : Optional[pl.DataFrame] = None,
-        statisctics : Optional[Dict[str, Optional[float]]] = None,
-
-        portfolio_return_col : str = "Portfolio_Return",
-        mean_daily : str = "mean_daily",
-        vol_daily : str = "vol_daily"
-
-    ) -> None :
-    """
-    """
-    if pnl_df is None or pnl_df.is_empty() :
-
-        print("[-] No PnL data available to plot histogram.")
-        return None
-
-    returns = pnl_df.select(pl.col(portfolio_return_col)).to_numpy().flatten()
-
-    if statisctics is None or not statisctics :
-
-        print("[-] No statistics available to plot histogram.")
-        return None
-
-    mu, sigma = statisctics[mean_daily], statisctics[vol_daily]
-    fig, ax = plt.subplots(1, 2, figsize=(12, 4.5))
-
-    for a, log_scale in zip(ax, [False, True]) :
-
-        a.hist(returns, bins=100, density=True, alpha=0.5, label="observed")
-
-        x = np.linspace(returns.min(), returns.max(), 500)
-        a.plot(x, stats.norm.pdf(x, mu, sigma), lw=2, label="normale N(μ, σ)")
-
-        if log_scale :
-            a.set_yscale("log")
-
-        a.set_title("log scale" if log_scale else "normal scale")
-        a.legend()
-
-    plt.tight_layout()
-    plt.show()
-
-    return None
-
-
-def historgram_returns_plot (
+def plot_returns_histogram (
         
         pnl_df: Optional[pl.DataFrame] = None,
         statistics: Optional[Dict[str, float]] = None,
@@ -74,14 +29,14 @@ def historgram_returns_plot (
     """
     if pnl_df is None or pnl_df.is_empty() :
 
-        print("[-] No PnL data available to plot histogram."); return None
+        print("[-] No PnL data available to plot histogram.")
         return None
 
     returns = pnl_df.select(pl.col(portfolio_return_col)).to_numpy().flatten()
 
     if not statistics :
         
-        print("[-] No statistics available to plot histogram."); return None
+        print("[-] No statistics available to plot histogram.")
         return None
  
     mu, sigma = statistics["mean_daily"], statistics["vol_daily"]
@@ -130,9 +85,11 @@ def historgram_returns_plot (
         f"skew {statistics['skew']:.2f}, excess kurtosis {statistics['excess_kurtosis']:.1f}")
     fig.tight_layout()
 
-    # 6. Save (you imported PLOTS_DIRECTORY_ABS_PATH but never used it)
-    if save:
-        fig.savefig(f"{PLOTS_DIRECTORY_ABS_PATH}/returns_histogram.png", dpi=150)
+    # 6. Save
+    if save :
+
+        os.makedirs(PLOTS_DIRECTORY_ABS_PATH, exist_ok=True)
+        fig.savefig(os.path.join(PLOTS_DIRECTORY_ABS_PATH, "returns_histogram.png"), dpi=150)
     
     plt.show()
 

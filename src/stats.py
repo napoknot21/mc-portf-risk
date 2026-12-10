@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import os
-import polars as pl 
+import polars as pl
 import numpy as np
 import scipy.stats as stats
 
 from typing import Optional, Dict
 
-from src.config import DATA_SCHEMA_OVERRIDES, PORTFOLIO_VALUE_0, ACTIVE_WEIGHTS
 from src.returns import compute_portfolio_pnl
 
 
@@ -48,8 +46,9 @@ def compute_return_statistics (
     statistics["vol_daily"] = float(portfolio_return.std(ddof=1))
     statistics["vol_annual"] = float(statistics["vol_daily"] * np.sqrt(trading_days))
 
-    statistics["skew"] = float(stats.skew(portfolio_return))
-    statistics["excess_kurtosis"] = float(stats.kurtosis(portfolio_return))
+    # bias=False : sample estimators, consistent with std(ddof=1) above
+    statistics["skew"] = float(stats.skew(portfolio_return, bias=False))
+    statistics["excess_kurtosis"] = float(stats.kurtosis(portfolio_return, fisher=True, bias=False))
     
     return statistics
 

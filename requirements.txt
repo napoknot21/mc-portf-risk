@@ -1,4 +1,7 @@
 yfinance
 polars
 pandas
+numpy
+scipy
 matplotlib
+python-dotenv
