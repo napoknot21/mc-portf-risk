@@ -94,24 +94,29 @@ def parametric_normal_var_es (
 
 def compute_risk_table (
 
-        pnl_df : Optional[pl.DataFrame] = None,
+        pnl_samples : Optional[Dict[str, np.ndarray]] = None,
         statistics : Optional[Dict[str, float]] = None,
 
-        confidence_levels : Optional[List[float]] = None,
-        portfolio_value_0 : Optional[float] = None,
+        horizon_days : int = 1,
 
-        pnl_column_name : str = "PnL"
+        confidence_levels : Optional[List[float]] = None,
+        portfolio_value_0 : Optional[float] = None
 
     ) -> Optional[pl.DataFrame] :
     """
-    1-day VaR and ES for each method and confidence level.
+    VaR and ES over `horizon_days` for each method and confidence level.
+
+    Args:
+        pnl_samples : method name -> PnL sample over the horizon (see simulation.run_simulations)
+        statistics : daily return statistics, used for the parametric normal row.
+            Over h days it uses the sqrt(h) rule: mean * h, vol * sqrt(h).
 
     Returns:
         Optional[pl.DataFrame] : columns Method, Confidence, VaR, ES, VaR_pct, ES_pct
     """
-    if pnl_df is None or pnl_df.is_empty() :
+    if not pnl_samples :
 
-        print("[-] No PnL data available to compute risk measures.")
+        print("[-] No PnL samples available to compute risk measures.")
         return None
 
     if not statistics :
@@ -122,7 +127,10 @@ def compute_risk_table (
     confidence_levels = CONFIDENCE_LEVELS if confidence_levels is None else confidence_levels
     portfolio_value_0 = PORTFOLIO_VALUE_0 if portfolio_value_0 is None else portfolio_value_0
 
-    mu, sigma = statistics["mean_daily"], statistics["vol_daily"]
+    mu = statistics["mean_daily"] * horizon_days
+    sigma = statistics["vol_daily"] * np.sqrt(horizon_days)
+
+    normal_label = "Normal" if horizon_days == 1 else "Normal √h"
 
     rows = []
 
@@ -130,8 +138,8 @@ def compute_risk_table (
 
         methods = {
 
-            "Historical" : historical_var_es(pnl_df, alpha, pnl_column_name),
-            "Normal" : parametric_normal_var_es(mu, sigma, alpha, portfolio_value_0),
+            normal_label : parametric_normal_var_es(mu, sigma, alpha, portfolio_value_0),
+            **{name : var_es_from_pnl(pnl, alpha) for name, pnl in pnl_samples.items()},
 
         }
 
@@ -168,12 +176,12 @@ def print_risk_table (
         return None
 
     print(f"\n{horizon_days}-day VaR / ES (positive = loss)")
-    print(f"{'Method':<12}{'Conf.':>7}{'VaR':>14}{'ES':>14}{'VaR %':>9}{'ES %':>9}")
+    print(f"{'Method':<14}{'Conf.':>7}{'VaR':>14}{'ES':>14}{'VaR %':>9}{'ES %':>9}")
 
     for row in risk_df.iter_rows(named=True) :
 
         print(
-            f"{row['Method']:<12}{row['Confidence']:>7.0%}"
+            f"{row['Method']:<14}{row['Confidence']:>7.0%}"
             f"{row['VaR']:>14,.0f}{row['ES']:>14,.0f}"
             f"{row['VaR_pct']:>9.2%}{row['ES_pct']:>9.2%}"
         )

@@ -26,6 +26,12 @@ ACTIVE_WEIGHTS = {
 # Risk measures
 
 CONFIDENCE_LEVELS = [0.95, 0.99]    # VaR / ES confidence levels (alpha)
+RISK_HORIZONS = [1, 10]             # horizons in trading days (10 days = Basel standard)
+
+# Monte Carlo
+
+N_SIMULATIONS = 100_000             # number of simulated paths per method
+RANDOM_SEED = 42                    # fixed seed -> reproducible results
 
 # Different paths
 

@@ -7,6 +7,8 @@ from src.download import ensure_data_available
 from src.data import load_csv_data_file
 from src.returns import compute_daily_log_returns, compute_portfolio_pnl
 from src.stats import compute_return_statistics
+from src.config import RISK_HORIZONS
+from src.simulation import run_simulations
 from src.risk import compute_risk_table, print_risk_table
 from src.plots import plot_returns_histogram
 
@@ -57,12 +59,15 @@ def main (force_download : bool = False) -> int :
 
     print(stats)
 
-    risk_df = compute_risk_table(pnl_df, stats)
+    for horizon_days in RISK_HORIZONS :
 
-    if risk_df is None :
-        return 1
+        pnl_samples = run_simulations(log_returns, horizon_days=horizon_days)
+        risk_df = compute_risk_table(pnl_samples, stats, horizon_days=horizon_days)
 
-    print_risk_table(risk_df)
+        if risk_df is None :
+            return 1
+
+        print_risk_table(risk_df, horizon_days=horizon_days)
 
     plot_returns_histogram(pnl_df, stats)
 
