@@ -31,13 +31,20 @@ DATA_DIRECTORY_ABS_PATH = str(os.path.join(BASE_DIR_ROOT,DATA_DIRECTORY_NAME))
 DATA_CSV_FILENAME = "data.csv"
 DATA_EXCEL_FILENAME = "data.xlsx"
 
+# Market data (downloaded from yfinance if no valid local file)
+
+DATA_DATE_COLUMN_NAME = "Date"
+DATA_TICKERS = list(ACTIVE_WEIGHTS.keys())
+
+DATA_START_DATE = "2014-01-01"
+DATA_END_DATE = "2026-11-05"        # exclusive in yfinance ; None = up to today
+
+DATA_MIN_ROWS = 252                 # at least one year of trading days
+
 DATA_SCHEMA_OVERRIDES = {
-    
-    "Date" : pl.Date,
-    "EFA" : pl.Float64,
-    "GLD" : pl.Float64,
-    "SPY" : pl.Float64,
-    "TLT" : pl.Float64
+
+    DATA_DATE_COLUMN_NAME : pl.Date,
+    **{ticker : pl.Float64 for ticker in DATA_TICKERS},
 
 }
 
