@@ -6,10 +6,77 @@ import polars as pl
 import scipy.stats as stats
 import matplotlib.pyplot as plt
 
-from matplotlib.ticker import PercentFormatter
+from matplotlib.ticker import PercentFormatter, FuncFormatter
 from typing import Optional, Dict
 
-from src.config import PLOTS_DIRECTORY_ABS_PATH
+from src.config import PLOTS_DIRECTORY_ABS_PATH, N_SIMULATIONS
+
+
+# =====================================================================================
+# Style shared by the risk plots
+# =====================================================================================
+#
+# One fixed color per method, identical in every figure (color follows the method,
+# never its position). Categorical slots 1-4 of the reference palette, validated
+# for colour-blind separation; Historical is the benchmark, so it stays neutral.
+# Three of the colours are below 3:1 contrast on white: every series is therefore
+# named directly on the plot (panel title or axis label), never by colour alone.
+
+METHOD_COLORS = {
+
+    "Historical" : "#4d4d4d",
+    "MC Normal" : "#257de0",
+    "MC Student-t" : "#f47230",
+    "Bootstrap" : "#00b894",
+    "Normal" : "#f2a600",
+    "Normal √h" : "#f2a600",
+
+}
+
+TEXT_PRIMARY = "#191919"
+TEXT_SECONDARY = "#666666"
+GRID_COLOR = "#e5e5e5"
+
+# Thousands of EUR on the axes: 16_840 -> "16.8k"
+KEUR_FORMATTER = FuncFormatter(lambda value, _ : f"{value / 1_000:,.0f}k")
+
+
+def _style_axis (ax : plt.Axes, grid_axis : str = "y") -> None :
+    """
+    Recessive axes: no top/right spines, solid hairline grid behind the data.
+    """
+    for side in ("top", "right") :
+        ax.spines[side].set_visible(False)
+
+    for side in ("left", "bottom") :
+        ax.spines[side].set_color(TEXT_SECONDARY)
+        ax.spines[side].set_linewidth(0.8)
+
+    ax.tick_params(colors=TEXT_SECONDARY, labelsize=9)
+    ax.grid(axis=grid_axis, color=GRID_COLOR, linewidth=0.8, linestyle="-")
+    ax.set_axisbelow(True)
+
+    return None
+
+
+def _save_and_show (fig : plt.Figure, filename : str, save : bool, show : bool) -> None :
+    """
+    Save the figure in the plots directory, then show or close it.
+    """
+    if save :
+
+        os.makedirs(PLOTS_DIRECTORY_ABS_PATH, exist_ok=True)
+        path = os.path.join(PLOTS_DIRECTORY_ABS_PATH, filename)
+        fig.savefig(path, dpi=150, facecolor="white")
+        print(f"[+] Saved plot: {path}")
+
+    if show :
+        plt.show()
+
+    else :
+        plt.close(fig)
+
+    return None
 
 
 def plot_returns_histogram (
@@ -21,6 +88,7 @@ def plot_returns_histogram (
 
         n_bins: int = 100,
         save: bool = True,
+        show: bool = True,
 
     ) -> None :
     """
@@ -86,11 +154,274 @@ def plot_returns_histogram (
     fig.tight_layout()
 
     # 6. Save
-    if save :
+    _save_and_show(fig, "returns_histogram.png", save, show)
 
-        os.makedirs(PLOTS_DIRECTORY_ABS_PATH, exist_ok=True)
-        fig.savefig(os.path.join(PLOTS_DIRECTORY_ABS_PATH, "returns_histogram.png"), dpi=150)
-    
-    plt.show()
+    return None
+
+
+def plot_pnl_distributions (
+
+        pnl_samples : Optional[Dict[str, np.ndarray]] = None,
+        risk_df : Optional[pl.DataFrame] = None,
+
+        horizon_days : int = 1,
+        alpha : float = 0.99,
+
+        n_bins : int = 120,
+        clip_quantile : float = 0.0005,
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    One panel per method (Historical, MC Normal, MC Student-t, Bootstrap):
+    histogram of the PnL over the horizon, the loss tail beyond the VaR highlighted,
+    VaR and ES marked and labelled. Shared axes, so the panels compare directly.
+
+    The x-axis is clipped to the [0.05%, 99.95%] quantiles of all samples together,
+    otherwise a handful of extreme Student-t paths squash everything else.
+    """
+    if not pnl_samples :
+
+        print("[-] No PnL samples available to plot distributions.")
+        return None
+
+    if risk_df is None or risk_df.is_empty() :
+
+        print("[-] No risk table available to plot distributions.")
+        return None
+
+    methods = [method for method in METHOD_COLORS if method in pnl_samples]
+
+    all_pnl = np.concatenate([pnl_samples[method] for method in methods])
+    x_min, x_max = np.quantile(all_pnl, [clip_quantile, 1.0 - clip_quantile])
+    bin_edges = np.linspace(x_min, x_max, n_bins + 1)
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharex=True, sharey=True)
+
+    for ax, method in zip(axes.flat, methods) :
+
+        pnl = pnl_samples[method]
+        color = METHOD_COLORS[method]
+
+        row = risk_df.filter((pl.col("Method") == method) & (pl.col("Confidence") == alpha)).row(0, named=True)
+        var, es = row["VaR"], row["ES"]
+
+        # Same weight per observation in both histograms, so the tail bars sit
+        # exactly on top of the full ones: weight = 1 / (n * bin width) -> density
+        weight = 1.0 / (len(pnl) * (bin_edges[1] - bin_edges[0]))
+        tail = pnl[pnl <= -var]
+
+        # Whole distribution, light ; loss tail beyond the VaR, full colour
+        ax.hist(pnl, bins=bin_edges, weights=np.full(len(pnl), weight), color=color, alpha=0.30, linewidth=0)
+        ax.hist(tail, bins=bin_edges, weights=np.full(len(tail), weight), color=color, alpha=1.0, linewidth=0)
+
+        # Labels to the right of each line (inside the plot even for a far-left ES),
+        # on a white box so the VaR line can cross the ES label without hiding it
+        for value, label, height in ((-var, f"VaR {var / 1_000:,.1f}k", 0.92), (-es, f"ES {es / 1_000:,.1f}k", 0.80)) :
+
+            ax.axvline(value, color=TEXT_PRIMARY, linewidth=1.2, zorder=3)
+            ax.annotate(label, xy=(value, height), xycoords=ax.get_xaxis_transform(),
+                        xytext=(4, 0), textcoords="offset points", ha="left", va="center",
+                        fontsize=9, color=TEXT_PRIMARY, zorder=4,
+                        bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
+
+        n_label = f"{len(pnl):,} real {'days' if horizon_days == 1 else 'windows'}" if method == "Historical" \
+            else f"{len(pnl):,} simulated paths"
+
+        ax.set_title(f"{method}  ·  {n_label}", loc="left", fontsize=11, color=TEXT_PRIMARY)
+        ax.xaxis.set_major_formatter(KEUR_FORMATTER)
+        _style_axis(ax)
+
+    # Log scale: the tail (a few % of the mass) is the point of the figure,
+    # on a linear scale it is a flat line. Lowest visible level ~ a single path.
+    one_path = 1.0 / (max(len(pnl_samples[method]) for method in methods) * (bin_edges[1] - bin_edges[0]))
+    axes[0, 0].set_yscale("log")
+    axes[0, 0].set_ylim(bottom=one_path)
+
+    for ax in axes[1] :
+        ax.set_xlabel(f"{horizon_days}-day PnL (EUR)", color=TEXT_SECONDARY)
+
+    for ax in axes[:, 0] :
+        ax.set_ylabel("Density (log scale)", color=TEXT_SECONDARY)
+
+    fig.suptitle(
+        f"{horizon_days}-day portfolio PnL by method, {alpha:.0%} VaR and ES  "
+        f"(dark bars = losses beyond the VaR)",
+        x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY,
+    )
+    fig.text(0.01, 0.005, f"x-axis clipped to the {clip_quantile:.2%}–{1 - clip_quantile:.2%} quantiles of all samples.",
+             fontsize=8, color=TEXT_SECONDARY)
+
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    _save_and_show(fig, f"pnl_distributions_{horizon_days}d.png", save, show)
+
+    return None
+
+
+def plot_var_convergence (
+
+        convergence_df : Optional[pl.DataFrame] = None,
+        risk_df : Optional[pl.DataFrame] = None,
+
+        alpha : float = 0.99,
+        horizon_days : int = 1,
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    One panel per simulated method: median VaR and its 5%-95% band across repeated
+    runs, against the number of simulations N (log scale). The band is the Monte Carlo
+    error; it narrows like 1 / sqrt(N). Reference lines: historical VaR on every panel,
+    and the closed-form normal VaR on the MC Normal panel (its exact limit).
+    """
+    if convergence_df is None or convergence_df.is_empty() :
+
+        print("[-] No convergence data available to plot.")
+        return None
+
+    if risk_df is None or risk_df.is_empty() :
+
+        print("[-] No risk table available to plot convergence.")
+        return None
+
+    def reference_var (method : str) -> Optional[float] :
+
+        rows = risk_df.filter((pl.col("Method") == method) & (pl.col("Confidence") == alpha))
+        return rows["VaR"][0] if rows.height else None
+
+    historical_var = reference_var("Historical")
+    normal_var = reference_var("Normal")
+
+    methods = convergence_df["Method"].unique(maintain_order=True).to_list()
+    fig, axes = plt.subplots(1, len(methods), figsize=(13, 4.5), sharey=True)
+
+    for ax, method in zip(np.atleast_1d(axes), methods) :
+
+        data = convergence_df.filter(pl.col("Method") == method).sort("N_sims")
+        n = data["N_sims"].to_numpy()
+        color = METHOD_COLORS[method]
+
+        ax.fill_between(n, data["VaR_p05"].to_numpy(), data["VaR_p95"].to_numpy(), color=color, alpha=0.20, linewidth=0)
+        ax.plot(n, data["VaR_median"].to_numpy(), color=color, linewidth=2, marker="o", markersize=5)
+
+        references = [(historical_var, "Historical")]
+
+        if method == "MC Normal" :
+            references.append((normal_var, "Closed-form normal"))
+
+        for value, label in references :
+
+            if value is None :
+                continue
+
+            ax.axhline(value, color=METHOD_COLORS["Historical" if label == "Historical" else "Normal"], linewidth=1.2)
+            # Historical label on the left above its line ; closed-form label on the
+            # right below its line, where the band is narrow and hides nothing
+            is_historical = label == "Historical"
+
+            ax.annotate(f"{label} {value / 1_000:,.1f}k", xy=(0.02 if is_historical else 0.86, value),
+                        xycoords=ax.get_yaxis_transform(),
+                        xytext=(0, 4 if is_historical else -8), textcoords="offset points",
+                        ha="left" if is_historical else "right", va="bottom" if is_historical else "top",
+                        fontsize=8.5, color=TEXT_PRIMARY,
+                        zorder=4, bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
+
+        ax.axvline(N_SIMULATIONS, color=TEXT_SECONDARY, linewidth=0.8)
+        ax.text(N_SIMULATIONS, 0.02, f" N used = {N_SIMULATIONS:,} ", transform=ax.get_xaxis_transform(),
+                ha="right", fontsize=8, color=TEXT_SECONDARY)
+
+        last = data.row(-1, named=True)
+        half_width = (last["VaR_p95"] - last["VaR_p05"]) / 2
+
+        ax.set_title(f"{method}  ·  ±{half_width / 1_000:,.2f}k at N = {last['N_sims']:,}",
+                     loc="left", fontsize=11, color=TEXT_PRIMARY)
+        ax.set_xscale("log")
+        ax.set_xlabel("Number of simulations N (log scale)", color=TEXT_SECONDARY)
+        ax.yaxis.set_major_formatter(KEUR_FORMATTER)
+        _style_axis(ax, grid_axis="both")
+
+    np.atleast_1d(axes)[0].set_ylabel(f"{horizon_days}-day {alpha:.0%} VaR (EUR)", color=TEXT_SECONDARY)
+
+    fig.suptitle(
+        f"Monte Carlo {alpha:.0%} VaR vs number of simulations  "
+        f"(line = median, band = 5%–95% over repeated runs)",
+        x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY,
+    )
+
+    fig.tight_layout()
+    _save_and_show(fig, f"var_convergence_{horizon_days}d.png", save, show)
+
+    return None
+
+
+def plot_risk_comparison (
+
+        risk_tables : Optional[Dict[int, pl.DataFrame]] = None,
+        alpha : float = 0.99,
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    One panel per horizon, one row per method: VaR (hollow dot) and ES (filled dot)
+    joined by a line, values labelled. The gap between the two dots shows how much
+    worse the average tail loss is than the VaR threshold.
+
+    Args:
+        risk_tables : horizon in days -> risk table from risk.compute_risk_table
+    """
+    if not risk_tables :
+
+        print("[-] No risk tables available to plot the comparison.")
+        return None
+
+    horizons = sorted(risk_tables)
+    fig, axes = plt.subplots(1, len(horizons), figsize=(13, 4.5))
+
+    for ax, horizon_days in zip(np.atleast_1d(axes), horizons) :
+
+        data = risk_tables[horizon_days].filter(pl.col("Confidence") == alpha)
+        methods = [method for method in METHOD_COLORS if method in data["Method"].to_list()]
+
+        for y, method in enumerate(reversed(methods)) :
+
+            row = data.filter(pl.col("Method") == method).row(0, named=True)
+            color = METHOD_COLORS[method]
+
+            ax.plot([row["VaR"], row["ES"]], [y, y], color=color, linewidth=2, zorder=2)
+            ax.scatter(row["VaR"], y, s=70, facecolor="white", edgecolor=color, linewidth=2, zorder=3)
+            ax.scatter(row["ES"], y, s=70, color=color, edgecolor="white", linewidth=2, zorder=3)
+
+            ax.text(row["VaR"], y + 0.22, f"{row['VaR'] / 1_000:,.1f}k", ha="center", fontsize=8.5, color=TEXT_SECONDARY)
+            ax.text(row["ES"], y + 0.22, f"{row['ES'] / 1_000:,.1f}k", ha="center", fontsize=8.5, color=TEXT_PRIMARY)
+
+        ax.set_yticks(range(len(methods)))
+        ax.set_yticklabels(list(reversed(methods)), color=TEXT_PRIMARY, fontsize=10)
+        ax.set_ylim(-0.6, len(methods) - 0.3)
+
+        ax.set_title(f"{horizon_days}-day horizon", loc="left", fontsize=11, color=TEXT_PRIMARY)
+        ax.set_xlabel("Loss (EUR)", color=TEXT_SECONDARY)
+        ax.xaxis.set_major_formatter(KEUR_FORMATTER)
+        _style_axis(ax, grid_axis="x")
+
+    legend_handles = [
+
+        plt.Line2D([], [], marker="o", linestyle="", markersize=8, markerfacecolor="white",
+                   markeredgecolor=TEXT_SECONDARY, markeredgewidth=2, label=f"VaR {alpha:.0%}"),
+        plt.Line2D([], [], marker="o", linestyle="", markersize=8, color=TEXT_SECONDARY, label=f"ES {alpha:.0%}"),
+
+    ]
+
+    fig.legend(handles=legend_handles, loc="upper right", ncol=2, frameon=False, fontsize=9)
+    fig.suptitle(f"{alpha:.0%} VaR and ES by method (portfolio of 1M EUR)",
+                 x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY)
+
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    _save_and_show(fig, "risk_comparison.png", save, show)
 
     return None

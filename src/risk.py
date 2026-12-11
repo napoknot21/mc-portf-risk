@@ -6,7 +6,8 @@ import scipy.stats as stats
 
 from typing import Optional, Dict, List, Tuple
 
-from src.config import CONFIDENCE_LEVELS, PORTFOLIO_VALUE_0
+from src.config import CONFIDENCE_LEVELS, PORTFOLIO_VALUE_0, RANDOM_SEED
+from src.simulation import SIMULATED_METHODS, prepare_model_inputs, simulate_pnl
 
 
 # Convention used everywhere in this module:
@@ -157,6 +158,70 @@ def compute_risk_table (
                 }
             
             )
+
+    return pl.DataFrame(rows)
+
+
+def compute_var_convergence (
+
+        log_returns : Optional[pl.DataFrame] = None,
+
+        alpha : float = 0.99,
+        horizon_days : int = 1,
+
+        n_sims_grid : Optional[List[int]] = None,
+        n_repeats : int = 50,
+        seed : Optional[int] = None
+
+    ) -> Optional[pl.DataFrame] :
+    """
+    How stable is the Monte Carlo VaR depending on the number of simulations N?
+
+    For each method and each N, the simulation is run `n_repeats` times with
+    different random draws. The spread of the VaR across repeats is the
+    Monte Carlo error: it shrinks like 1 / sqrt(N).
+
+    Returns:
+        Optional[pl.DataFrame] : one row per (method, N)
+
+            Method          N_sims   VaR_p05    VaR_median   VaR_p95
+            MC Normal          500   12_803.1   14_314.5     15_585.6
+            MC Normal      100_000   14_308.6   14_447.2     14_560.9      <- band 10x narrower
+            MC Student-t       500   12_529.7   16_109.8     20_245.7
+            MC Student-t   100_000   16_170.8   16_452.1     16_723.7
+            ...
+    """
+    inputs = prepare_model_inputs(log_returns)
+
+    if inputs is None :
+        return None
+
+    n_sims_grid = [500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000] if n_sims_grid is None else n_sims_grid
+    seed = RANDOM_SEED if seed is None else seed
+
+    rng = np.random.default_rng(seed)
+    rows = []
+
+    for method in SIMULATED_METHODS :
+
+        for n_sims in n_sims_grid :
+
+            vars_ = [
+
+                var_es_from_pnl(simulate_pnl(method, inputs, n_sims, horizon_days, rng), alpha)[0]
+                for _ in range(n_repeats)
+
+            ]
+
+            rows.append({
+
+                "Method" : method,
+                "N_sims" : n_sims,
+                "VaR_p05" : float(np.percentile(vars_, 5)),
+                "VaR_median" : float(np.median(vars_)),
+                "VaR_p95" : float(np.percentile(vars_, 95)),
+
+            })
 
     return pl.DataFrame(rows)
 

@@ -315,6 +315,97 @@ def log_returns_to_pnl (
     return portfolio_value_0 * (np.expm1(horizon_log_returns) @ weights)
 
 
+SIMULATED_METHODS = ["MC Normal", "MC Student-t", "Bootstrap"]
+
+
+def prepare_model_inputs (
+
+        log_returns : Optional[pl.DataFrame] = None,
+        active_weights : Optional[Dict[str, float]] = None
+
+    ) -> Optional[Dict] :
+    """
+    Everything the simulators need, estimated once from the real data.
+
+    Returns:
+        Optional[Dict] :
+            {
+                "tickers" : ["EFA", "GLD", "SPY", "TLT"],
+                "weights" : array([0.15, 0.15, 0.40, 0.30]),     (n_assets,)
+                "returns" : array(...),                            (n_days, n_assets)
+                "mu"      : array([0.00026, ...]),                 (n_assets,)
+                "cov"     : array(...),                            (n_assets, n_assets)
+                "dof"     : 3.70,
+            }
+    """
+    if log_returns is None or log_returns.is_empty() :
+
+        print("[-] No log returns available to run the simulations.")
+        return None
+
+    active_weights = ACTIVE_WEIGHTS if active_weights is None else active_weights
+
+    tickers = list(active_weights.keys())
+    missing_tickers = [ticker for ticker in tickers if f"Log_{ticker}" not in log_returns.columns]
+
+    if missing_tickers :
+
+        print(f"[-] No log returns for weighted tickers: {missing_tickers}. Cannot run simulations.")
+        return None
+
+    weights = np.array([active_weights[ticker] for ticker in tickers])     # (n_assets,)  [0.15, 0.15, 0.40, 0.30]
+    returns = get_log_return_matrix(log_returns, tickers)                   # (n_days, n_assets)
+
+    mu, cov = estimate_mean_cov(returns)                                    # (n_assets,), (n_assets, n_assets)
+    dof = fit_student_t_dof(returns @ weights)                              # float, ~3.7
+
+    return {
+
+        "tickers" : tickers,
+        "weights" : weights,
+        "returns" : returns,
+        "mu" : mu,
+        "cov" : cov,
+        "dof" : dof,
+
+    }
+
+
+def simulate_pnl (
+
+        method : str,
+        inputs : Dict,
+
+        n_sims : int,
+        horizon_days : int,
+        rng : np.random.Generator,
+
+        portfolio_value_0 : Optional[float] = None
+
+    ) -> np.ndarray :
+    """
+    PnL sample of ONE simulated method (see SIMULATED_METHODS).
+
+    Returns:
+        (n_sims,) : portfolio PnL in currency, e.g. array([3_886.2, -12_640.2, ...])
+    """
+    portfolio_value_0 = PORTFOLIO_VALUE_0 if portfolio_value_0 is None else portfolio_value_0
+
+    if method == "MC Normal" :
+        scenarios = simulate_normal_log_returns(inputs["mu"], inputs["cov"], n_sims, horizon_days, rng)
+
+    elif method == "MC Student-t" :
+        scenarios = simulate_student_t_log_returns(inputs["mu"], inputs["cov"], inputs["dof"], n_sims, horizon_days, rng)
+
+    elif method == "Bootstrap" :
+        scenarios = simulate_bootstrap_log_returns(inputs["returns"], n_sims, horizon_days, rng)
+
+    else :
+        raise ValueError(f"Unknown simulation method '{method}', expected one of {SIMULATED_METHODS}.")
+
+    return log_returns_to_pnl(scenarios, inputs["weights"], portfolio_value_0)
+
+
 def run_simulations (
 
         log_returns : Optional[pl.DataFrame] = None,
@@ -351,49 +442,29 @@ def run_simulations (
 
     Same seed -> same paths -> same VaR at every run.
     """
-    if log_returns is None or log_returns.is_empty() :
+    inputs = prepare_model_inputs(log_returns, active_weights)
 
-        print("[-] No log returns available to run the simulations.")
+    if inputs is None :
         return None
 
     n_sims = N_SIMULATIONS if n_sims is None else n_sims
     seed = RANDOM_SEED if seed is None else seed
-    active_weights = ACTIVE_WEIGHTS if active_weights is None else active_weights
     portfolio_value_0 = PORTFOLIO_VALUE_0 if portfolio_value_0 is None else portfolio_value_0
-
-    tickers = list(active_weights.keys())
-    missing_tickers = [ticker for ticker in tickers if f"Log_{ticker}" not in log_returns.columns]
-
-    if missing_tickers :
-
-        print(f"[-] No log returns for weighted tickers: {missing_tickers}. Cannot run simulations.")
-        return None
-
-    weights = np.array([active_weights[ticker] for ticker in tickers])     # (n_assets,)  [0.15, 0.15, 0.40, 0.30]
-    returns = get_log_return_matrix(log_returns, tickers)                   # (n_days, n_assets)
-
-    mu, cov = estimate_mean_cov(returns)                                    # (n_assets,), (n_assets, n_assets)
-    dof = fit_student_t_dof(returns @ weights)                              # float, ~3.7
 
     rng = np.random.default_rng(seed)
 
     if verbose :
-        print(f"[*] {horizon_days}-day horizon: {n_sims:,} paths per method, seed {seed}, Student-t dof {dof:.2f}")
+        print(f"[*] {horizon_days}-day horizon: {n_sims:,} paths per method, seed {seed}, Student-t dof {inputs['dof']:.2f}")
 
-    # method -> (n_paths, n_assets) log returns over the horizon
-    horizon_log_returns = {
-
-        "Historical" : historical_horizon_log_returns(returns, horizon_days),
-        "MC Normal" : simulate_normal_log_returns(mu, cov, n_sims, horizon_days, rng),
-        "MC Student-t" : simulate_student_t_log_returns(mu, cov, dof, n_sims, horizon_days, rng),
-        "Bootstrap" : simulate_bootstrap_log_returns(returns, n_sims, horizon_days, rng),
-
-    }
+    historical = historical_horizon_log_returns(inputs["returns"], horizon_days)
 
     # method -> (n_paths,) PnL in currency
     return {
 
-        method : log_returns_to_pnl(values, weights, portfolio_value_0)
-        for method, values in horizon_log_returns.items()
+        "Historical" : log_returns_to_pnl(historical, inputs["weights"], portfolio_value_0),
+        **{
+            method : simulate_pnl(method, inputs, n_sims, horizon_days, rng, portfolio_value_0)
+            for method in SIMULATED_METHODS
+        },
 
     }
