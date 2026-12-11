@@ -23,6 +23,10 @@ ACTIVE_WEIGHTS = {
 
 }
 
+# Risk measures
+
+CONFIDENCE_LEVELS = [0.95, 0.99]    # VaR / ES confidence levels (alpha)
+
 # Different paths
 
 DATA_DIRECTORY_NAME = "data"

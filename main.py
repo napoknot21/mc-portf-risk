@@ -7,6 +7,7 @@ from src.download import ensure_data_available
 from src.data import load_csv_data_file
 from src.returns import compute_daily_log_returns, compute_portfolio_pnl
 from src.stats import compute_return_statistics
+from src.risk import compute_risk_table, print_risk_table
 from src.plots import plot_returns_histogram
 
 
@@ -55,6 +56,14 @@ def main (force_download : bool = False) -> int :
         return 1
 
     print(stats)
+
+    risk_df = compute_risk_table(pnl_df, stats)
+
+    if risk_df is None :
+        return 1
+
+    print_risk_table(risk_df)
+
     plot_returns_histogram(pnl_df, stats)
 
     return 0
