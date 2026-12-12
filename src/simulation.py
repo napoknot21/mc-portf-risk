@@ -323,7 +323,7 @@ def ewma_covariance (
 
     Example: on the whole sample (last day 2026-11-04)
         daily vols, sample  = [1.07%, 1.03%, 1.08%, 0.91%]      (EFA, GLD, SPY, TLT)
-        daily vols, EWMA    = see run output: the current market regime
+        daily vols, EWMA    = [0.87%, 1.69%, 0.81%, 0.69%]      <- gold much more volatile than usual
     """
     centred = returns - returns.mean(axis=0)                            # (n_days, n_assets)
     n_days = returns.shape[0]
@@ -512,6 +512,40 @@ def estimate_model_inputs (
     }
 
 
+def simulate_scenarios (
+
+        method : str,
+        inputs : Dict,
+
+        n_sims : int,
+        horizon_days : int,
+        rng : np.random.Generator
+
+    ) -> np.ndarray :
+    """
+    Log return scenarios of ONE simulated method (see SIMULATED_METHODS).
+
+    Returns:
+        (n_sims, n_assets) : log return of each asset over the horizon, per path
+    """
+    if method == "MC Normal" :
+        return simulate_normal_log_returns(inputs["mu"], inputs["cov"], n_sims, horizon_days, rng)
+
+    if method == "MC Student-t" :
+        return simulate_student_t_log_returns(inputs["mu"], inputs["cov"], inputs["dof"], n_sims, horizon_days, rng)
+
+    if method == "Bootstrap" :
+        return simulate_bootstrap_log_returns(inputs["returns"], n_sims, horizon_days, rng)
+
+    if method == "MC EWMA" :
+        return simulate_normal_log_returns(inputs["mu"], inputs["ewma_cov"], n_sims, horizon_days, rng)
+
+    if method == "FHS" :
+        return simulate_fhs_log_returns(inputs["fhs_z"], inputs["fhs_sigma"], inputs["mu"], n_sims, horizon_days, rng)
+
+    raise ValueError(f"Unknown simulation method '{method}', expected one of {SIMULATED_METHODS}.")
+
+
 def simulate_pnl (
 
         method : str,
@@ -531,24 +565,7 @@ def simulate_pnl (
         (n_sims,) : portfolio PnL in currency, e.g. array([3_886.2, -12_640.2, ...])
     """
     portfolio_value_0 = PORTFOLIO_VALUE_0 if portfolio_value_0 is None else portfolio_value_0
-
-    if method == "MC Normal" :
-        scenarios = simulate_normal_log_returns(inputs["mu"], inputs["cov"], n_sims, horizon_days, rng)
-
-    elif method == "MC Student-t" :
-        scenarios = simulate_student_t_log_returns(inputs["mu"], inputs["cov"], inputs["dof"], n_sims, horizon_days, rng)
-
-    elif method == "Bootstrap" :
-        scenarios = simulate_bootstrap_log_returns(inputs["returns"], n_sims, horizon_days, rng)
-
-    elif method == "MC EWMA" :
-        scenarios = simulate_normal_log_returns(inputs["mu"], inputs["ewma_cov"], n_sims, horizon_days, rng)
-
-    elif method == "FHS" :
-        scenarios = simulate_fhs_log_returns(inputs["fhs_z"], inputs["fhs_sigma"], inputs["mu"], n_sims, horizon_days, rng)
-
-    else :
-        raise ValueError(f"Unknown simulation method '{method}', expected one of {SIMULATED_METHODS}.")
+    scenarios = simulate_scenarios(method, inputs, n_sims, horizon_days, rng)
 
     return log_returns_to_pnl(scenarios, inputs["weights"], portfolio_value_0)
 

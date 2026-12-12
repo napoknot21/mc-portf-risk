@@ -568,3 +568,184 @@ def plot_backtest (
     _save_and_show(fig, f"backtest_{int(round(alpha * 100))}{filename_suffix}.png", save, show)
 
     return None
+
+
+def plot_risk_contributions (
+
+        contributions_df : Optional[pl.DataFrame] = None,
+
+        alpha : float = 0.99,
+        horizon_days : int = 1,
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    One panel per method: for each asset, its share of the capital (light bar) next to
+    its share of the portfolio ES (method colour). An asset whose ES bar is longer than
+    its capital bar adds more risk than its weight suggests; a hedge has a short ES bar.
+    """
+    if contributions_df is None or contributions_df.is_empty() :
+
+        print("[-] No risk contributions available to plot.")
+        return None
+
+    methods = contributions_df["Method"].unique(maintain_order=True).to_list()
+    fig, axes = plt.subplots(1, len(methods), figsize=(6.5 * len(methods), 4.2), sharex=True, squeeze=False)
+
+    captions = {"Historical" : "12 years of real days, same weight each",
+                "FHS" : "today's EWMA volatility, real shocks"}
+
+    for ax, method in zip(axes[0], methods) :
+
+        data = contributions_df.filter(pl.col("Method") == method)
+        assets = data["Asset"].to_list()[::-1]
+        y = np.arange(len(assets))
+        height = 0.36
+
+        weights = data["Weight"].to_numpy()[::-1]
+        shares = data["Share"].to_numpy()[::-1]
+
+        ax.barh(y + height / 2, weights, height=height, color="#d0d0d0", edgecolor="white", linewidth=1, label="share of capital")
+        ax.barh(y - height / 2, shares, height=height, color=METHOD_COLORS[method], edgecolor="white", linewidth=1,
+                label=f"share of {alpha:.0%} ES")
+
+        for yi, weight, share in zip(y, weights, shares) :
+
+            ax.text(weight + 0.008, yi + height / 2, f"{weight:.0%}", va="center", fontsize=8.5, color=TEXT_SECONDARY)
+            ax.text(max(share, 0) + 0.008, yi - height / 2, f"{share:.0%}", va="center", fontsize=9, color=TEXT_PRIMARY)
+
+        es_total = data["Component_ES"].sum()
+        ax.axvline(0, color=TEXT_SECONDARY, linewidth=0.8)
+        ax.set_yticks(y)
+        ax.set_yticklabels(assets, fontsize=10, color=TEXT_PRIMARY)
+        ax.set_title(f"{method}  ·  ES {es_total / 1_000:,.1f}k  ·  {captions.get(method, '')}",
+                     loc="left", fontsize=10.5, color=TEXT_PRIMARY)
+        ax.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+        ax.set_xlabel("Share of the portfolio", color=TEXT_SECONDARY)
+        _style_axis(ax, grid_axis="x")
+
+    max_share = max(contributions_df["Share"].max(), contributions_df["Weight"].max())
+    axes[0, 0].set_xlim(min(0.0, contributions_df["Share"].min() - 0.05), max_share + 0.1)
+
+    handles = [plt.Rectangle((0, 0), 1, 1, color="#d0d0d0"),
+               plt.Rectangle((0, 0), 1, 1, color=TEXT_SECONDARY)]
+    fig.legend(handles, ["share of capital (weight)", f"share of the {alpha:.0%} ES (colour = method)"],
+               loc="upper right", ncol=2, frameon=False, fontsize=9)
+
+    fig.suptitle(f"Where the {horizon_days}-day {alpha:.0%} ES comes from, by asset (Euler allocation)",
+                 x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY)
+
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    _save_and_show(fig, f"risk_contributions_{horizon_days}d.png", save, show)
+
+    return None
+
+
+def plot_stress_tests (
+
+        stress_df : Optional[pl.DataFrame] = None,
+        risk_df : Optional[pl.DataFrame] = None,
+
+        alpha : float = 0.99,
+        horizon_days : int = 10,
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    Portfolio PnL in each stress scenario (one bar each, grouped by type), with the
+    historical `horizon_days` VaR and ES as reference lines: how far beyond the
+    "1 in 100" loss each crisis goes.
+    """
+    if stress_df is None or stress_df.is_empty() :
+
+        print("[-] No stress results available to plot.")
+        return None
+
+    groups = [("Historical", "Real crises, replayed on today's weights"),
+              ("Worst window", "Worst real periods of the history"),
+              ("Hypothetical", "Hand-made instant shocks")]
+
+    labels, values, positions, headers = [], [], [], []
+    y = 0.0
+
+    for kind, header in groups :
+
+        data = stress_df.filter(pl.col("Type") == kind)
+
+        if data.is_empty() :
+            continue
+
+        headers.append((y, header))
+        y += 0.9
+
+        for row in data.iter_rows(named=True) :
+
+            days = f"  ({row['Days']} days)" if row["Days"] is not None and kind == "Historical" else ""
+            labels.append(f"{row['Scenario']}{days}")
+            values.append(row["PnL"])
+            positions.append(y)
+            y += 1.0
+
+        y += 0.5
+
+    positions = -np.array(positions)       # first scenario on top
+    values = np.array(values)
+
+    fig, ax = plt.subplots(figsize=(12, 0.42 * len(values) + 2.2))
+
+    ax.barh(positions, values, height=0.68, color="#8c8c8c", edgecolor="white", linewidth=1)
+
+    for yi, value in zip(positions, values) :
+
+        ax.text(value - abs(values).max() * 0.01 if value < 0 else value + abs(values).max() * 0.01, yi,
+                f"{value / 1_000:,.0f}k",
+                va="center", ha="right" if value < 0 else "left", fontsize=9, color=TEXT_PRIMARY)
+
+    for yh, header in headers :
+        ax.text(0.0, -yh, header, transform=ax.get_yaxis_transform(), ha="left", va="center",
+                fontsize=10, color=TEXT_PRIMARY, fontweight="bold")
+
+    # Reference: historical VaR and ES over the same kind of horizon
+    if risk_df is not None and not risk_df.is_empty() :
+
+        rows = risk_df.filter((pl.col("Method") == "Historical") & (pl.col("Confidence") == alpha))
+
+        if rows.height :
+
+            row = rows.row(0, named=True)
+
+            # ES label to the left of its line (room), VaR label to the right of its line (short)
+            for value, text, side in ((row["ES"], f"historical {horizon_days}-day {alpha:.0%} ES  {row['ES'] / 1_000:,.0f}k", -1),
+                                      (row["VaR"], f"VaR  {row['VaR'] / 1_000:,.0f}k", 1)) :
+
+                ax.axvline(-value, color=TEXT_PRIMARY, linewidth=1.1, linestyle="--", zorder=3)
+                ax.annotate(text, xy=(-value, 1.0), xycoords=ax.get_xaxis_transform(), xytext=(4 * side, -2),
+                            textcoords="offset points", ha="left" if side > 0 else "right", va="top",
+                            fontsize=8.5, color=TEXT_PRIMARY,
+                            bbox=dict(boxstyle="square,pad=0.15", facecolor="white", edgecolor="none"))
+
+    ax.set_yticks(positions)
+    ax.set_yticklabels(labels, fontsize=9.5, color=TEXT_PRIMARY)
+    ax.set_ylim(positions.min() - 0.8, 0.9)
+    ax.set_xlim(min(values.min() * 1.15, 0), max(values.max() * 1.15, 0) + abs(values).max() * 0.02)
+    ax.axvline(0, color=TEXT_SECONDARY, linewidth=0.8)
+    ax.xaxis.set_major_formatter(KEUR_FORMATTER)
+    ax.set_xlabel("Portfolio PnL over the scenario (EUR, 1M portfolio)", color=TEXT_SECONDARY)
+    _style_axis(ax, grid_axis="x")
+    ax.spines["left"].set_visible(False)
+    ax.tick_params(axis="y", length=0)
+
+    fig.suptitle("Stress tests: portfolio PnL if each crisis happened to today's portfolio",
+                 x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY)
+    fig.text(0.01, 0.01, "Holdings fixed during the scenario. Crises last from 1 day to 9 months: "
+             "the VaR / ES lines (10 days) are a scale, not a like-for-like comparison.",
+             fontsize=8, color=TEXT_SECONDARY)
+
+    fig.tight_layout(rect=(0, 0.03, 1, 0.96))
+    _save_and_show(fig, "stress_tests.png", save, show)
+
+    return None

@@ -9,10 +9,14 @@ from src.returns import compute_daily_log_returns, compute_portfolio_pnl
 from src.stats import compute_return_statistics
 from src.config import RISK_HORIZONS
 from src.simulation import run_simulations, UNCONDITIONAL_METHODS, EWMA_METHODS
-from src.risk import compute_risk_table, print_risk_table, compute_var_convergence
+from src.risk import (
+    compute_risk_table, print_risk_table, compute_var_convergence, compute_risk_contributions, print_risk_contributions,
+)
+from src.stress import compute_stress_scenarios, compute_stressed_var, print_stress_results
 from src.backtest import rolling_var_forecasts, summarize_backtest, print_backtest_summary
 from src.plots import (
     plot_returns_histogram, plot_pnl_distributions, plot_var_convergence, plot_risk_comparison, plot_backtest,
+    plot_risk_contributions, plot_stress_tests,
 )
 
 
@@ -31,7 +35,7 @@ def parse_args () -> argparse.Namespace :
 def main (force_download : bool = False, show_plots : bool = True, run_backtest : bool = True) -> int :
     """
     Run the pipeline: prices -> log returns -> portfolio PnL -> statistics
-    -> Monte Carlo VaR / ES for each horizon -> backtest -> plots.
+    -> Monte Carlo VaR / ES for each horizon -> risk contributions -> stress tests -> backtest -> plots.
     Returns 0 on success, 1 if a step produced no data.
     """
     if not ensure_data_available(force_download=force_download) :
@@ -86,6 +90,16 @@ def main (force_download : bool = False, show_plots : bool = True, run_backtest 
     plot_var_convergence(convergence_df, risk_tables.get(1), alpha=0.99, horizon_days=1, show=show_plots)
     plot_risk_comparison(risk_tables, alpha=0.99, show=show_plots)
     plot_returns_histogram(pnl_df, stats, show=show_plots)
+
+    # Which asset the risk comes from (12 years of history vs today's volatility)
+    contributions_df = compute_risk_contributions(log_returns, methods=["Historical", "FHS"], alpha=0.99, horizon_days=1)
+    print_risk_contributions(contributions_df, alpha=0.99, horizon_days=1)
+    plot_risk_contributions(contributions_df, alpha=0.99, horizon_days=1, show=show_plots)
+
+    # Stress tests: real crises and hand-made shocks on today's portfolio
+    stress_df = compute_stress_scenarios(log_returns)
+    print_stress_results(stress_df, compute_stressed_var(log_returns, alpha=0.99))
+    plot_stress_tests(stress_df, risk_tables.get(10), alpha=0.99, horizon_days=10, show=show_plots)
 
     if run_backtest :
 

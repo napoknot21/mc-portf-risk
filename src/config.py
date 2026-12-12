@@ -43,6 +43,32 @@ BACKTEST_WINDOW = 500               # estimation window in trading days (~2 year
 BACKTEST_N_SIMULATIONS = 10_000     # paths per day and per method (refitted every day)
 BACKTEST_SIGNIFICANCE = 0.05        # a test rejects the model if its p-value < 5%
 
+# Stress tests
+#   historical : real crisis windows replayed on today's portfolio, (last close before, last day)
+#   hypothetical : instant shocks on each asset (simple returns), scenarios that never happened
+
+STRESS_HISTORICAL_SCENARIOS = {
+
+    "Aug 2015 China devaluation" : ("2015-08-17", "2015-08-25"),
+    "Q4 2018 sell-off" : ("2018-09-20", "2018-12-24"),
+    "Covid crash 2020" : ("2020-02-19", "2020-03-23"),
+    "2022 inflation and rates" : ("2022-01-03", "2022-10-14"),
+    "Apr 2025 tariffs" : ("2025-04-02", "2025-04-08"),
+
+}
+
+STRESS_HYPOTHETICAL_SCENARIOS = {
+
+    "Equity crash, bonds rally" : {"EFA" : -0.25, "GLD" : 0.05, "SPY" : -0.25, "TLT" : 0.10},
+    "Equity crash, bonds fall" : {"EFA" : -0.25, "GLD" : -0.05, "SPY" : -0.25, "TLT" : -0.15},
+    "Rates shock" : {"EFA" : -0.10, "GLD" : -0.10, "SPY" : -0.10, "TLT" : -0.20},
+    "Gold crash" : {"EFA" : 0.00, "GLD" : -0.25, "SPY" : 0.00, "TLT" : 0.00},
+    "Everything -15%" : {"EFA" : -0.15, "GLD" : -0.15, "SPY" : -0.15, "TLT" : -0.15},
+
+}
+
+STRESSED_VAR_WINDOW = 250           # Basel stressed VaR: worst 1-year window of history
+
 # Different paths
 
 DATA_DIRECTORY_NAME = "data"

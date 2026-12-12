@@ -7,7 +7,10 @@ import scipy.stats as stats
 from typing import Optional, Dict, List, Tuple
 
 from src.config import CONFIDENCE_LEVELS, PORTFOLIO_VALUE_0, RANDOM_SEED
-from src.simulation import UNCONDITIONAL_METHODS, prepare_model_inputs, simulate_pnl
+from src.simulation import (
+    UNCONDITIONAL_METHODS, prepare_model_inputs, simulate_pnl, simulate_scenarios, historical_horizon_log_returns,
+)
+from src.config import N_SIMULATIONS
 
 
 # Convention used everywhere in this module:
@@ -228,6 +231,132 @@ def compute_var_convergence (
             })
 
     return pl.DataFrame(rows)
+
+
+def compute_risk_contributions (
+
+        log_returns : Optional[pl.DataFrame] = None,
+
+        methods : Optional[List[str]] = None,
+        alpha : float = 0.99,
+        horizon_days : int = 1,
+
+        n_sims : Optional[int] = None,
+        seed : Optional[int] = None,
+        portfolio_value_0 : Optional[float] = None
+
+    ) -> Optional[pl.DataFrame] :
+    """
+    Which asset the portfolio ES comes from (Euler allocation of the ES).
+
+    In every scenario the portfolio PnL is the sum of the asset PnLs:
+
+        PnL = sum_i PnL_i ,   PnL_i = V0 * w_i * (exp(R_i) - 1)
+
+    On the tail scenarios (portfolio PnL <= -VaR), the ES splits exactly:
+
+        ES = - mean(PnL | tail) = sum_i [ - mean(PnL_i | tail) ] = sum_i Component_ES_i
+
+    Component_ES_i = what asset i loses, on average, on the portfolio's worst days.
+    It is negative for a hedge (an asset that gains when the portfolio crashes).
+
+    Standalone_ES_i = ES of the position in asset i held alone. The sum of the
+    standalone ES minus the portfolio ES is the diversification benefit.
+
+    Args:
+        methods : "Historical" (real days) and/or any simulated method; default Historical and FHS
+
+    Returns:
+        Optional[pl.DataFrame] : one row per (method, asset)
+
+            Method      Asset  Weight  Standalone_ES  Component_ES  Share     (1 day, 99%)
+            Historical  EFA    0.15         6_421         5_323      0.21
+            Historical  GLD    0.15         5_768         2_175      0.09
+            Historical  SPY    0.40        17_763        15_868      0.64
+            Historical  TLT    0.30         8_833         1_466      0.06     <- the hedge
+            FHS         GLD    0.15         9_046         5_229      0.26     <- gold is volatile today
+            ...
+    """
+    inputs = prepare_model_inputs(log_returns)
+
+    if inputs is None :
+        return None
+
+    methods = ["Historical", "FHS"] if methods is None else methods
+    n_sims = N_SIMULATIONS if n_sims is None else n_sims
+    seed = RANDOM_SEED if seed is None else seed
+    portfolio_value_0 = PORTFOLIO_VALUE_0 if portfolio_value_0 is None else portfolio_value_0
+
+    rng = np.random.default_rng(seed)
+    weights = inputs["weights"]
+    rows = []
+
+    for method in methods :
+
+        if method == "Historical" :
+            scenarios = historical_horizon_log_returns(inputs["returns"], horizon_days)       # (n_windows, n_assets)
+
+        else :
+            scenarios = simulate_scenarios(method, inputs, n_sims, horizon_days, rng)        # (n_sims, n_assets)
+
+        asset_pnl = portfolio_value_0 * weights * np.expm1(scenarios)                      # (n, n_assets)
+        portfolio_pnl = asset_pnl.sum(axis=1)                                              # (n,)
+
+        _, portfolio_es = var_es_from_pnl(portfolio_pnl, alpha)
+        tail = portfolio_pnl <= np.quantile(portfolio_pnl, 1.0 - alpha)                    # same tail as var_es_from_pnl
+
+        component_es = -asset_pnl[tail].mean(axis=0)                                       # (n_assets,), sums to portfolio_es
+
+        for i, ticker in enumerate(inputs["tickers"]) :
+
+            rows.append({
+
+                "Method" : method,
+                "Asset" : ticker,
+                "Weight" : float(weights[i]),
+                "Standalone_ES" : var_es_from_pnl(asset_pnl[:, i], alpha)[1],
+                "Component_ES" : float(component_es[i]),
+                "Share" : float(component_es[i] / portfolio_es),
+
+            })
+
+    return pl.DataFrame(rows)
+
+
+def print_risk_contributions (
+
+        contributions_df : Optional[pl.DataFrame] = None,
+        alpha : float = 0.99,
+        horizon_days : int = 1
+
+    ) -> None :
+    """
+    Pretty print of the ES contributions, one block per method.
+    """
+    if contributions_df is None or contributions_df.is_empty() :
+
+        print("[-] No risk contributions to print.")
+        return None
+
+    print(f"\n{horizon_days}-day {alpha:.0%} ES by asset (Euler allocation, sums to the portfolio ES)")
+
+    for method in contributions_df["Method"].unique(maintain_order=True) :
+
+        data = contributions_df.filter(pl.col("Method") == method)
+        total, standalone = data["Component_ES"].sum(), data["Standalone_ES"].sum()
+
+        print(f"\n{method}")
+        print(f"{'Asset':<8}{'Weight':>8}{'Alone ES':>12}{'Contrib. ES':>13}{'Share':>8}")
+
+        for row in data.iter_rows(named=True) :
+
+            print(f"{row['Asset']:<8}{row['Weight']:>8.0%}{row['Standalone_ES']:>12,.0f}"
+                  f"{row['Component_ES']:>13,.0f}{row['Share']:>8.0%}")
+
+        print(f"{'Total':<8}{data['Weight'].sum():>8.0%}{standalone:>12,.0f}{total:>13,.0f}{1:>8.0%}"
+              f"   diversification benefit {standalone - total:,.0f} ({1 - total / standalone:.0%})")
+
+    return None
 
 
 def print_risk_table (
