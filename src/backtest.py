@@ -59,6 +59,8 @@ def rolling_var_forecasts (
         MC Normal      Monte Carlo, multivariate normal fitted on the window
         MC Student-t   Monte Carlo, multivariate Student-t fitted on the window
         Bootstrap      Monte Carlo, days of the window resampled
+        MC EWMA        Monte Carlo, multivariate normal with the EWMA covariance of the window
+        FHS            filtered historical simulation (real shocks, today's EWMA vol)
 
     Returns:
         Optional[pl.DataFrame] : long format
@@ -67,7 +69,8 @@ def rolling_var_forecasts (
             2015-12-29   Historical    0.99         13_025.2      675.0   false     <- first day after the window
             2015-12-30   Historical    0.99         13_025.2   -5_181.4   false
             ...
-            2020-03-12   MC Normal     0.99         11_890.1  -58_880.6   true      <- Covid crash
+            2020-03-12   MC Normal     0.99         12_043.9  -58_880.6   true      <- Covid crash
+            2020-03-12   FHS           0.99         48_133.4  -58_880.6   true      <- EWMA already 4x higher
     """
     if log_returns is None or log_returns.is_empty() :
 
@@ -254,7 +257,8 @@ def summarize_backtest (
 
             Method      Confidence  Days  Breaches  Expected  Rate    p_POF  p_IND  p_CC   Verdict
             Historical  0.99        2729  31        27.3      1.14%   0.485  0.000  0.000  Rejected
-            MC Normal   0.99        2729  49        27.3      1.80%   0.000  0.000  0.000  Rejected
+            MC Normal   0.99        2729  48        27.3      1.76%   0.000  0.000  0.000  Rejected
+            FHS         0.95        2729  142       136.5     5.20%   0.628  0.098  0.226  Accepted
             ...
     """
     if backtest_df is None or backtest_df.is_empty() :

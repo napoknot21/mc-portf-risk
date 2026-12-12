@@ -7,7 +7,7 @@ import scipy.stats as stats
 from typing import Optional, Dict, List, Tuple
 
 from src.config import CONFIDENCE_LEVELS, PORTFOLIO_VALUE_0, RANDOM_SEED
-from src.simulation import SIMULATED_METHODS, prepare_model_inputs, simulate_pnl
+from src.simulation import UNCONDITIONAL_METHODS, prepare_model_inputs, simulate_pnl
 
 
 # Convention used everywhere in this module:
@@ -171,7 +171,9 @@ def compute_var_convergence (
 
         n_sims_grid : Optional[List[int]] = None,
         n_repeats : int = 50,
-        seed : Optional[int] = None
+        seed : Optional[int] = None,
+
+        methods : Optional[List[str]] = None
 
     ) -> Optional[pl.DataFrame] :
     """
@@ -180,6 +182,7 @@ def compute_var_convergence (
     For each method and each N, the simulation is run `n_repeats` times with
     different random draws. The spread of the VaR across repeats is the
     Monte Carlo error: it shrinks like 1 / sqrt(N).
+    By default only the three unconditional methods (the EWMA ones behave the same way).
 
     Returns:
         Optional[pl.DataFrame] : one row per (method, N)
@@ -198,11 +201,12 @@ def compute_var_convergence (
 
     n_sims_grid = [500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000] if n_sims_grid is None else n_sims_grid
     seed = RANDOM_SEED if seed is None else seed
+    methods = UNCONDITIONAL_METHODS if methods is None else methods
 
     rng = np.random.default_rng(seed)
     rows = []
 
-    for method in SIMULATED_METHODS :
+    for method in methods :
 
         for n_sims in n_sims_grid :
 

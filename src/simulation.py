@@ -5,9 +5,10 @@ import polars as pl
 import scipy.stats as stats
 
 from scipy.optimize import minimize_scalar
+from scipy.signal import lfilter
 from typing import Optional, Dict, Tuple, List
 
-from src.config import ACTIVE_WEIGHTS, PORTFOLIO_VALUE_0, N_SIMULATIONS, RANDOM_SEED
+from src.config import ACTIVE_WEIGHTS, PORTFOLIO_VALUE_0, N_SIMULATIONS, RANDOM_SEED, EWMA_LAMBDA
 
 
 # =====================================================================================
@@ -20,9 +21,9 @@ from src.config import ACTIVE_WEIGHTS, PORTFOLIO_VALUE_0, N_SIMULATIONS, RANDOM_
 #       |  get_log_return_matrix
 #       v
 #   returns         (3229, 4)        real daily log returns
-#       |  estimate_mean_cov, fit_student_t_dof
+#       |  estimate_mean_cov, fit_student_t_dof, ewma_covariance, ewma_variance_filter
 #       v
-#   mu (4,), cov (4, 4), dof         model parameters
+#   mu (4,), cov (4, 4), dof, ...    model parameters
 #       |  simulate_*  /  historical_horizon_log_returns
 #       v
 #   scenarios       (100_000, 4)     log return of each asset over the horizon, per path
@@ -288,6 +289,117 @@ def historical_horizon_log_returns (
     return cumulative[horizon_days:] - cumulative[:-horizon_days]
 
 
+# =====================================================================================
+# EWMA volatility (RiskMetrics): recent days weigh more
+# =====================================================================================
+#
+# The models above give the same weight to every day of the sample: a crash
+# yesterday counts as much as a calm day two years ago, so the VaR reacts slowly
+# (see the backtest: breaches come in clusters). EWMA weighs day k in the past by
+#
+#     (1 - lambda) * lambda^k        lambda = 0.94  ->  6% for yesterday, 5.6% the day before, ...
+#
+#     k (days ago)     0       1       5       20      50      100
+#     weight         6.0%    5.6%    4.4%    1.7%    0.3%    0.01%
+#
+# so the volatility is mostly driven by the last ~1-2 months.
+# =====================================================================================
+
+
+def ewma_covariance (
+
+        returns : np.ndarray,
+        lam : float = EWMA_LAMBDA
+
+    ) -> np.ndarray :
+    """
+    EWMA covariance matrix forecast for the day AFTER the last row of `returns`:
+
+        cov = sum_k  w_k * e_(T-k) e_(T-k)^T ,   w_k = (1 - lam) lam^k / (1 - lam^n)
+
+    with e = returns - mean (k = 0 is the last day). Same as the RiskMetrics recursion
+    cov_(t+1) = lam * cov_t + (1 - lam) * e_t e_t^T, the weights are only normalised
+    so they sum to 1 on a finite sample.
+
+    Example: on the whole sample (last day 2026-11-04)
+        daily vols, sample  = [1.07%, 1.03%, 1.08%, 0.91%]      (EFA, GLD, SPY, TLT)
+        daily vols, EWMA    = see run output: the current market regime
+    """
+    centred = returns - returns.mean(axis=0)                            # (n_days, n_assets)
+    n_days = returns.shape[0]
+
+    weights = (1.0 - lam) * lam ** np.arange(n_days)[::-1]              # (n_days,), last day weighs (1 - lam)
+    weights /= weights.sum()
+
+    return (centred * weights[:, None]).T @ centred                     # (n_assets, n_assets)
+
+
+def ewma_variance_filter (
+
+        returns : np.ndarray,
+        lam : float = EWMA_LAMBDA
+
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray] :
+    """
+    Day-by-day EWMA variance of each asset, used to "filter" the history:
+
+        sigma2_t = lam * sigma2_(t-1) + (1 - lam) * e_(t-1)^2     (forecast of day t, made the day before)
+        z_t      = e_t / sigma_t                                  (standardised residual)
+
+    A -3% day in a calm market (sigma 0.6%) gives z = -5: a huge shock.
+    The same -3% in a crisis (sigma 3%) gives z = -1: a normal day for that regime.
+    The z's have a variance ~1 and keep the real fat tails and the real
+    cross-asset dependence (a whole row = one day, all assets).
+
+    Returns:
+        z          : (n_days, n_assets)  standardised residuals
+        sigma_next : (n_assets,)         EWMA vol forecast for the day after the sample
+        mu         : (n_assets,)         sample mean used to centre the returns
+
+    Example (whole sample): z.std(axis=0) ~ [1.0, 1.0, 1.0, 1.0]
+    """
+    mu = returns.mean(axis=0)
+    centred = returns - mu                                              # (n_days, n_assets)
+
+    # Recursion on all assets at once:  y[t] = lam * y[t-1] + (1 - lam) * x[t-1],  y[0] = sample variance
+    initial = centred.var(axis=0, ddof=1)
+    sigma2, _ = lfilter([0.0, 1.0 - lam], [1.0, -lam], centred ** 2, axis=0, zi=initial[None, :])
+
+    sigma2_next = lam * sigma2[-1] + (1.0 - lam) * centred[-1] ** 2     # (n_assets,), forecast for tomorrow
+
+    return centred / np.sqrt(sigma2), np.sqrt(sigma2_next), mu
+
+
+def simulate_fhs_log_returns (
+
+        z : np.ndarray,
+        sigma_next : np.ndarray,
+        mu : np.ndarray,
+
+        n_sims : int,
+        horizon_days : int,
+        rng : np.random.Generator
+
+    ) -> np.ndarray :
+    """
+    Filtered Historical Simulation: a bootstrap of the standardised residuals z,
+    rescaled with TODAY's EWMA volatility:
+
+        r = mu + sigma_next * z_d ,   d = random past day (whole row, all assets)
+
+    - shape of the shocks (fat tails, crashes, correlations): the real past days
+    - size of the shocks: the current volatility, not the average one
+
+    Over h days the vol is kept at sigma_next (EWMA has no mean reversion).
+
+    Returns:
+        (n_sims, n_assets) : log return of each asset over the horizon, per path
+    """
+    days = rng.integers(0, z.shape[0], size=(n_sims, horizon_days))     # (n_sims, h) random past days
+
+    return (mu + sigma_next * z[days]).sum(axis=1)                      # (n_sims, h, n_assets) -> (n_sims, n_assets)
+
+
 def log_returns_to_pnl (
 
         horizon_log_returns : np.ndarray,
@@ -315,7 +427,13 @@ def log_returns_to_pnl (
     return portfolio_value_0 * (np.expm1(horizon_log_returns) @ weights)
 
 
-SIMULATED_METHODS = ["MC Normal", "MC Student-t", "Bootstrap"]
+# Same weight for every day of the sample
+UNCONDITIONAL_METHODS = ["MC Normal", "MC Student-t", "Bootstrap"]
+
+# EWMA: recent days weigh more, the VaR follows the current volatility
+EWMA_METHODS = ["MC EWMA", "FHS"]
+
+SIMULATED_METHODS = UNCONDITIONAL_METHODS + EWMA_METHODS
 
 
 def prepare_model_inputs (
@@ -336,6 +454,9 @@ def prepare_model_inputs (
                 "mu"      : array([0.00026, ...]),                 (n_assets,)
                 "cov"     : array(...),                            (n_assets, n_assets)
                 "dof"     : 3.70,
+                "ewma_cov"   : array(...),                         (n_assets, n_assets)
+                "fhs_z"      : array(...),                         (n_days, n_assets)
+                "fhs_sigma"  : array([...]),                       (n_assets,)
             }
     """
     if log_returns is None or log_returns.is_empty() :
@@ -370,10 +491,12 @@ def estimate_model_inputs (
     Used on the whole history, or on each rolling window of the backtest.
 
     Returns:
-        Dict : {"weights", "returns", "mu", "cov", "dof"} (see prepare_model_inputs)
+        Dict : {"weights", "returns", "mu", "cov", "dof", "ewma_cov", "fhs_z", "fhs_sigma"}
+               (see prepare_model_inputs)
     """
     mu, cov = estimate_mean_cov(returns)                                    # (n_assets,), (n_assets, n_assets)
     dof = fit_student_t_dof(returns @ weights)                              # float, ~3.7
+    fhs_z, fhs_sigma, _ = ewma_variance_filter(returns)                     # (n_days, n_assets), (n_assets,)
 
     return {
 
@@ -382,6 +505,9 @@ def estimate_model_inputs (
         "mu" : mu,
         "cov" : cov,
         "dof" : dof,
+        "ewma_cov" : ewma_covariance(returns),                              # (n_assets, n_assets)
+        "fhs_z" : fhs_z,
+        "fhs_sigma" : fhs_sigma,
 
     }
 
@@ -415,6 +541,12 @@ def simulate_pnl (
     elif method == "Bootstrap" :
         scenarios = simulate_bootstrap_log_returns(inputs["returns"], n_sims, horizon_days, rng)
 
+    elif method == "MC EWMA" :
+        scenarios = simulate_normal_log_returns(inputs["mu"], inputs["ewma_cov"], n_sims, horizon_days, rng)
+
+    elif method == "FHS" :
+        scenarios = simulate_fhs_log_returns(inputs["fhs_z"], inputs["fhs_sigma"], inputs["mu"], n_sims, horizon_days, rng)
+
     else :
         raise ValueError(f"Unknown simulation method '{method}', expected one of {SIMULATED_METHODS}.")
 
@@ -442,6 +574,8 @@ def run_simulations (
         MC Normal      Monte Carlo, multivariate normal
         MC Student-t   Monte Carlo, multivariate Student-t (fat tails)
         Bootstrap      Monte Carlo, resampled historical days
+        MC EWMA        Monte Carlo, multivariate normal with the EWMA (current) covariance
+        FHS            filtered historical simulation: real shocks, rescaled to today's EWMA vol
 
     Returns:
         Optional[Dict[str, np.ndarray]] : method name -> PnL sample (in currency)

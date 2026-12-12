@@ -30,6 +30,8 @@ METHOD_COLORS = {
     "Bootstrap" : "#00b894",
     "Normal" : "#f2a600",
     "Normal √h" : "#f2a600",
+    "MC EWMA" : "#ee7fac",
+    "FHS" : "#008a17",
 
 }
 
@@ -175,7 +177,7 @@ def plot_pnl_distributions (
 
     ) -> None :
     """
-    One panel per method (Historical, MC Normal, MC Student-t, Bootstrap):
+    One panel per method (Historical, MC Normal, MC Student-t, Bootstrap, MC EWMA, FHS):
     histogram of the PnL over the horizon, the loss tail beyond the VaR highlighted,
     VaR and ES marked and labelled. Shared axes, so the panels compare directly.
 
@@ -198,7 +200,11 @@ def plot_pnl_distributions (
     x_min, x_max = np.quantile(all_pnl, [clip_quantile, 1.0 - clip_quantile])
     bin_edges = np.linspace(x_min, x_max, n_bins + 1)
 
-    fig, axes = plt.subplots(2, 2, figsize=(12, 7), sharex=True, sharey=True)
+    n_cols = int(np.ceil(len(methods) / 2))
+    fig, axes = plt.subplots(2, n_cols, figsize=(5.2 * n_cols, 7), sharex=True, sharey=True, squeeze=False)
+
+    for ax in axes.flat[len(methods):] :
+        ax.set_visible(False)
 
     for ax, method in zip(axes.flat, methods) :
 
@@ -381,7 +387,8 @@ def plot_risk_comparison (
         return None
 
     horizons = sorted(risk_tables)
-    fig, axes = plt.subplots(1, len(horizons), figsize=(13, 4.5))
+    n_methods = max(risk_tables[h]["Method"].n_unique() for h in horizons)
+    fig, axes = plt.subplots(1, len(horizons), figsize=(13, 1.5 + 0.55 * n_methods))
 
     for ax, horizon_days in zip(np.atleast_1d(axes), horizons) :
 
@@ -441,6 +448,10 @@ def plot_backtest (
         alpha : float = 0.99,
         basel_window : int = 250,
 
+        methods : Optional[list] = None,
+        filename_suffix : str = "",
+        reference_method : Optional[str] = None,
+
         date_column_name : str = "Date",
 
         save : bool = True,
@@ -448,6 +459,11 @@ def plot_backtest (
 
     ) -> None :
     """
+    Args:
+        methods : methods to draw (default: all of the backtest)
+        filename_suffix : appended to the file name, e.g. "_ewma" -> backtest_99_ewma.png
+        reference_method : drawn in the Basel panel only, as a benchmark (no PnL panel)
+
     Top panels, one per method: realised daily PnL (grey), the VaR forecast made
     the day before (method colour, drawn as a loss line), breaches marked in red.
 
@@ -467,10 +483,16 @@ def plot_backtest (
         print(f"[-] No backtest results at {alpha:.0%} to plot.")
         return None
 
-    methods = [method for method in METHOD_COLORS if method in data["Method"].unique().to_list()]
+    available = data["Method"].unique().to_list()
+    methods = [method for method in METHOD_COLORS if method in available and (methods is None or method in methods)]
+    basel_methods = ([reference_method] if reference_method in available else []) + methods
 
     fig, axes = plt.subplots(len(methods) + 1, 1, figsize=(13, 2.4 * len(methods) + 3.2), sharex=True,
                              gridspec_kw={"height_ratios" : [1] * len(methods) + [1.3]})
+
+    # Same PnL scale on every method panel, so the VaR lines compare directly
+    for ax in axes[1:-1] :
+        ax.sharey(axes[0])
 
     # ---- One panel per method: PnL, -VaR, breaches
     for ax, method in zip(axes[:-1], methods) :
@@ -521,17 +543,19 @@ def plot_backtest (
         ax.text(0.005, (low + min(high, y_max)) / 2, label, transform=ax.get_yaxis_transform(),
                 va="center", fontsize=8.5, color=TEXT_SECONDARY)
 
-    for method in methods :
+    for method in basel_methods :
 
         rows = counts.filter(pl.col("Method") == method)
+        is_reference = method == reference_method
         ax.plot(rows[date_column_name].to_numpy(), rows["Count"].to_numpy(), color=METHOD_COLORS[method],
-                linewidth=1.6, label=method)
+                linewidth=1.2 if is_reference else 1.6, linestyle="--" if is_reference else "-",
+                label=f"{method} (reference)" if is_reference else method)
 
     ax.set_ylim(0, y_max)
     ax.set_ylabel(f"Breaches, last {basel_window} days", color=TEXT_SECONDARY, fontsize=9)
     ax.set_title(f"Basel traffic light: breaches over the last {basel_window} days "
                  f"(expected {basel_window * (1 - alpha):.1f})", loc="left", fontsize=10.5, color=TEXT_PRIMARY)
-    ax.legend(loc="upper right", ncol=len(methods), frameon=False, fontsize=9)
+    ax.legend(loc="upper right", ncol=len(basel_methods), frameon=False, fontsize=9)
     _style_axis(ax)
 
     fig.suptitle(
@@ -541,6 +565,6 @@ def plot_backtest (
     )
 
     fig.tight_layout(rect=(0, 0, 1, 0.98))
-    _save_and_show(fig, f"backtest_{int(round(alpha * 100))}.png", save, show)
+    _save_and_show(fig, f"backtest_{int(round(alpha * 100))}{filename_suffix}.png", save, show)
 
     return None

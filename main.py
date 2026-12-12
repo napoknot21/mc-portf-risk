@@ -8,7 +8,7 @@ from src.data import load_csv_data_file
 from src.returns import compute_daily_log_returns, compute_portfolio_pnl
 from src.stats import compute_return_statistics
 from src.config import RISK_HORIZONS
-from src.simulation import run_simulations
+from src.simulation import run_simulations, UNCONDITIONAL_METHODS, EWMA_METHODS
 from src.risk import compute_risk_table, print_risk_table, compute_var_convergence
 from src.backtest import rolling_var_forecasts, summarize_backtest, print_backtest_summary
 from src.plots import (
@@ -96,7 +96,9 @@ def main (force_download : bool = False, show_plots : bool = True, run_backtest 
             return 1
 
         print_backtest_summary(summary_df)
-        plot_backtest(backtest_df, summary_df, alpha=0.99, show=show_plots)
+        plot_backtest(backtest_df, summary_df, alpha=0.99, methods=["Historical", *UNCONDITIONAL_METHODS], show=show_plots)
+        plot_backtest(backtest_df, summary_df, alpha=0.99, methods=EWMA_METHODS, reference_method="Historical",
+                      filename_suffix="_ewma", show=show_plots)
 
     return 0
 

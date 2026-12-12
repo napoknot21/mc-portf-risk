@@ -33,6 +33,10 @@ RISK_HORIZONS = [1, 10]             # horizons in trading days (10 days = Basel 
 N_SIMULATIONS = 100_000             # number of simulated paths per method
 RANDOM_SEED = 42                    # fixed seed -> reproducible results
 
+# EWMA volatility (RiskMetrics)
+
+EWMA_LAMBDA = 0.94                  # decay: yesterday weighs 6%, a day 50 days ago 0.3%
+
 # Backtest (rolling 1-day VaR forecasts compared with the realised PnL)
 
 BACKTEST_WINDOW = 500               # estimation window in trading days (~2 years)
