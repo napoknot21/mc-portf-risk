@@ -233,6 +233,7 @@ The full pipeline takes about 25 s: the backtest about 15 s, the rest a few seco
 risk tables, the contributions, the stress results and the backtest summary, and saves 9 figures
 in `imgs/`.
 
+
 ## Configuration
 
 Everything is set in `src/config.py`:
