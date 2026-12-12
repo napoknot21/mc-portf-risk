@@ -178,19 +178,34 @@ is 40.2k, 2.1 times the VaR of the last 250 days (19.1k).
 
 ![stress tests](imgs/stress_tests.png)
 
----
 
 ## Setup
 
 Requires Python 3.10 or later (developed on 3.14).
 
 ```bash
-git clone <repo-url> mc-portf-risk
+git clone https://github.com/napoknot21/mc-portf-risk
+```
+
+```bash
 cd mc-portf-risk
-
+```
+```python
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+```
 
+If using MacOS or Linux
+```
+source .venv/bin/activate
+```
+
+Otherwise for Windows
+```
+venv\Scripts\activate
+```
+
+Finally
+```
 pip install -r requirements.txt
 ```
 
@@ -200,8 +215,17 @@ Run from the repository root:
 
 ```bash
 python main.py                     # full pipeline, plots opened one by one
+```
+
+```bash
 python main.py --no-show           # save the plots in imgs/ without opening them
+```
+
+```bash
 python main.py --skip-backtest     # skip the rolling backtest (the slowest step)
+```
+
+```bash
 python main.py --force-download    # download the prices again even if data/ is valid
 ```
 
