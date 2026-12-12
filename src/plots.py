@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter, FuncFormatter
 from typing import Optional, Dict
 
-from src.config import PLOTS_DIRECTORY_ABS_PATH, N_SIMULATIONS
+from src.config import PLOTS_DIRECTORY_ABS_PATH, N_SIMULATIONS, CURRENCY, PORTFOLIO_VALUE_0
 
 
 # =====================================================================================
@@ -39,8 +39,23 @@ TEXT_PRIMARY = "#191919"
 TEXT_SECONDARY = "#666666"
 GRID_COLOR = "#e5e5e5"
 
-# Thousands of EUR on the axes: 16_840 -> "16.8k"
-KEUR_FORMATTER = FuncFormatter(lambda value, _ : f"{value / 1_000:,.0f}k")
+# Thousands on the money axes: 16_840 -> "17k"
+K_FORMATTER = FuncFormatter(lambda value, _ : f"{value / 1_000:,.0f}k")
+
+
+plt.rcParams.update({
+
+    "font.size" : 9.5,
+    "axes.titlelocation" : "left",
+    "axes.titlesize" : 10.5,
+    "axes.titlecolor" : TEXT_PRIMARY,
+    "axes.labelcolor" : TEXT_SECONDARY,
+    "xtick.color" : TEXT_SECONDARY,
+    "ytick.color" : TEXT_SECONDARY,
+    "legend.frameon" : False,
+    "figure.facecolor" : "white",
+
+})
 
 
 def _style_axis (ax : plt.Axes, grid_axis : str = "y") -> None :
@@ -82,80 +97,87 @@ def _save_and_show (fig : plt.Figure, filename : str, save : bool, show : bool) 
 
 
 def plot_returns_histogram (
-        
-        pnl_df: Optional[pl.DataFrame] = None,
-        statistics: Optional[Dict[str, float]] = None,
 
-        portfolio_return_col: str = "Portfolio_Return",
+        pnl_df : Optional[pl.DataFrame] = None,
+        statistics : Optional[Dict[str, float]] = None,
 
-        n_bins: int = 100,
-        save: bool = True,
-        show: bool = True,
+        portfolio_return_col : str = "Portfolio_Return",
+
+        n_bins : int = 100,
+        save : bool = True,
+        show : bool = True,
 
     ) -> None :
     """
-    Histogram of daily portfolio returns vs a normal with the same mean and vol,
-    on a linear scale (the centre) and a log scale (the tails).
+    Histogram of the daily portfolio returns against a normal with the same mean and vol:
+    linear scale (the centre) and log scale (the tails, where the normal fails).
     """
     if pnl_df is None or pnl_df.is_empty() :
 
         print("[-] No PnL data available to plot histogram.")
         return None
 
-    returns = pnl_df.select(pl.col(portfolio_return_col)).to_numpy().flatten()
-
     if not statistics :
-        
+
         print("[-] No statistics available to plot histogram.")
         return None
- 
+
+    returns = pnl_df.select(pl.col(portfolio_return_col)).to_numpy().flatten()
     mu, sigma = statistics["mean_daily"], statistics["vol_daily"]
 
-    # 2. Shared bins, so both panels are comparable
+    # Shared bins, so both panels are comparable ; height of a bar holding a single day
     bin_edges = np.linspace(returns.min(), returns.max(), n_bins + 1)
-    one_day_density = 1.0 / (len(returns) * (bin_edges[1] - bin_edges[0]))  # height of a 1-day bar
-    
+    one_day_density = 1.0 / (len(returns) * (bin_edges[1] - bin_edges[0]))
+    beyond_4_sigma = int(np.sum(np.abs(returns - mu) > 4 * sigma))
+
     x = np.linspace(returns.min(), returns.max(), 500)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    observed_color, normal_color = METHOD_COLORS["Historical"], METHOD_COLORS["Normal"]
 
-    for ax, log_scale in zip(axes, [False, True]):
-        # 3. Observed vs normal
-        ax.hist(returns, bins=bin_edges, density=True, alpha=0.55,
-                label=f"Observed daily returns (n = {len(returns):,})")
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.8))
 
-        ax.plot(x, stats.norm.pdf(x, mu, sigma), lw=2,
-                label=f"Normal N(μ, σ), σ = {sigma:.2%}")
+    for ax, log_scale in zip(axes, [False, True]) :
 
-        # 4. ±4σ markers: beyond them, a normal says "almost never"
-        for k in (-4, 4):
-            ax.axvline(mu + k * sigma, color="grey", ls=":", lw=1)
+        ax.hist(returns, bins=bin_edges, density=True, color=observed_color, alpha=0.45, linewidth=0,
+                label=f"observed daily returns (n = {len(returns):,})")
+        ax.plot(x, stats.norm.pdf(x, mu, sigma), color=normal_color, linewidth=2,
+                label=f"normal with the same mean and vol (σ = {sigma:.2%})")
 
-        # 5. Axes and titles
+        # ±4 sigma: beyond them a normal expects ~0.2 days in 3,229
+        for k in (-4, 4) :
+            ax.axvline(mu + k * sigma, color=TEXT_SECONDARY, linestyle=":", linewidth=1)
+
+        ax.text(mu + 4 * sigma, 0.97, "  +4σ", transform=ax.get_xaxis_transform(), fontsize=8.5,
+                color=TEXT_SECONDARY, va="top")
+        ax.text(mu - 4 * sigma, 0.97, "-4σ  ", transform=ax.get_xaxis_transform(), fontsize=8.5,
+                color=TEXT_SECONDARY, va="top", ha="right")
+
         ax.xaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
         ax.set_xlabel("Daily portfolio return")
+        _style_axis(ax)
 
         if log_scale :
 
             ax.set_yscale("log")
             ax.set_ylim(0.5 * one_day_density, 3 * stats.norm.pdf(mu, mu, sigma))
-            
             ax.set_ylabel("Density (log scale)")
-            ax.set_title("Log scale: the tails\n(dotted = ±4σ; lowest bars = a single day)")
-        
+            ax.set_title(f"Log scale: the tails  ·  {beyond_4_sigma} days beyond ±4σ (normal: ~0.2)")
+
         else :
 
             ax.set_ylabel("Density")
             ax.set_title("Linear scale: the centre of the distribution")
-        
-        ax.legend(loc="upper left", fontsize=9, frameon=False)
-        ax.grid(alpha=0.3)
 
     fig.suptitle(
-        f"Daily portfolio returns vs normal  |  vol {statistics['vol_annual']:.1%}/yr, "
-        f"skew {statistics['skew']:.2f}, excess kurtosis {statistics['excess_kurtosis']:.1f}")
-    fig.tight_layout()
+        f"Daily portfolio returns vs a normal distribution  ·  vol {statistics['vol_annual']:.1%}/yr, "
+        f"skew {statistics['skew']:.2f}, excess kurtosis {statistics['excess_kurtosis']:.1f}",
+        x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY,
+    )
+    fig.text(0.01, 0.01, "Log panel: the lowest bars are a single day.", fontsize=8, color=TEXT_SECONDARY)
 
-    # 6. Save
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper left", bbox_to_anchor=(0.01, 0.93), ncol=2, fontsize=9)
+
+    fig.tight_layout(rect=(0, 0.03, 1, 0.9))
     _save_and_show(fig, "returns_histogram.png", save, show)
 
     return None
@@ -237,7 +259,7 @@ def plot_pnl_distributions (
             else f"{len(pnl):,} simulated paths"
 
         ax.set_title(f"{method}  ·  {n_label}", loc="left", fontsize=11, color=TEXT_PRIMARY)
-        ax.xaxis.set_major_formatter(KEUR_FORMATTER)
+        ax.xaxis.set_major_formatter(K_FORMATTER)
         _style_axis(ax)
 
     # Log scale: the tail (a few % of the mass) is the point of the figure,
@@ -247,7 +269,7 @@ def plot_pnl_distributions (
     axes[0, 0].set_ylim(bottom=one_path)
 
     for ax in axes[1] :
-        ax.set_xlabel(f"{horizon_days}-day PnL (EUR)", color=TEXT_SECONDARY)
+        ax.set_xlabel(f"{horizon_days}-day PnL ({CURRENCY})", color=TEXT_SECONDARY)
 
     for ax in axes[:, 0] :
         ax.set_ylabel("Density (log scale)", color=TEXT_SECONDARY)
@@ -347,10 +369,10 @@ def plot_var_convergence (
                      loc="left", fontsize=11, color=TEXT_PRIMARY)
         ax.set_xscale("log")
         ax.set_xlabel("Number of simulations N (log scale)", color=TEXT_SECONDARY)
-        ax.yaxis.set_major_formatter(KEUR_FORMATTER)
+        ax.yaxis.set_major_formatter(K_FORMATTER)
         _style_axis(ax, grid_axis="both")
 
-    np.atleast_1d(axes)[0].set_ylabel(f"{horizon_days}-day {alpha:.0%} VaR (EUR)", color=TEXT_SECONDARY)
+    np.atleast_1d(axes)[0].set_ylabel(f"{horizon_days}-day {alpha:.0%} VaR ({CURRENCY})", color=TEXT_SECONDARY)
 
     fig.suptitle(
         f"Monte Carlo {alpha:.0%} VaR vs number of simulations  "
@@ -393,7 +415,18 @@ def plot_risk_comparison (
     for ax, horizon_days in zip(np.atleast_1d(axes), horizons) :
 
         data = risk_tables[horizon_days].filter(pl.col("Confidence") == alpha)
-        methods = [method for method in METHOD_COLORS if method in data["Method"].to_list()]
+        available = data["Method"].to_list()
+        groups = [[method for method in group if method in available] for group in RISK_DISPLAY_GROUPS]
+        groups = [group for group in groups if group]
+        methods = [method for group in groups for method in group]
+
+        # Faint line between groups (benchmark | closed form | Monte Carlo | EWMA)
+        boundary = len(methods)
+
+        for group in groups[:-1] :
+
+            boundary -= len(group)
+            ax.axhline(boundary - 0.5, color=GRID_COLOR, linewidth=1)
 
         for y, method in enumerate(reversed(methods)) :
 
@@ -412,26 +445,27 @@ def plot_risk_comparison (
         ax.set_ylim(-0.6, len(methods) - 0.3)
 
         ax.set_title(f"{horizon_days}-day horizon", loc="left", fontsize=11, color=TEXT_PRIMARY)
-        ax.set_xlabel("Loss (EUR)", color=TEXT_SECONDARY)
-        ax.xaxis.set_major_formatter(KEUR_FORMATTER)
+        ax.set_xlabel(f"Loss ({CURRENCY})", color=TEXT_SECONDARY)
+        ax.xaxis.set_major_formatter(K_FORMATTER)
         _style_axis(ax, grid_axis="x")
 
-    legend_handles = [
-
-        plt.Line2D([], [], marker="o", linestyle="", markersize=8, markerfacecolor="white",
-                   markeredgecolor=TEXT_SECONDARY, markeredgewidth=2, label=f"VaR {alpha:.0%}"),
-        plt.Line2D([], [], marker="o", linestyle="", markersize=8, color=TEXT_SECONDARY, label=f"ES {alpha:.0%}"),
-
-    ]
-
-    fig.legend(handles=legend_handles, loc="upper right", ncol=2, frameon=False, fontsize=9)
-    fig.suptitle(f"{alpha:.0%} VaR and ES by method (portfolio of 1M EUR)",
+    fig.suptitle(f"{alpha:.0%} VaR and ES by method, {PORTFOLIO_VALUE_0 / 1e6:,.0f}M {CURRENCY} portfolio  (hollow dot = VaR, filled dot = ES)",
                  x=0.01, ha="left", fontsize=13, color=TEXT_PRIMARY)
 
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     _save_and_show(fig, "risk_comparison.png", save, show)
 
     return None
+
+# Row order of the risk comparison, top to bottom, by family of method
+RISK_DISPLAY_GROUPS = [
+
+    ["Historical"],
+    ["Normal", "Normal √h"],
+    ["MC Normal", "MC Student-t", "Bootstrap"],
+    ["MC EWMA", "FHS"],
+
+]
 
 # Status colours (Basel traffic light, breaches). Reserved for states, never for a
 # method; always shown with a text label, never colour alone.
@@ -520,8 +554,8 @@ def plot_backtest (
                          f"Christoffersen p = {row['p_IND']:.3f}  ·  {row['Verdict'].lower()}"
 
         ax.set_title(title, loc="left", fontsize=10.5, color=TEXT_PRIMARY)
-        ax.yaxis.set_major_formatter(KEUR_FORMATTER)
-        ax.set_ylabel("PnL (EUR)", color=TEXT_SECONDARY, fontsize=9)
+        ax.yaxis.set_major_formatter(K_FORMATTER)
+        ax.set_ylabel(f"PnL ({CURRENCY})", color=TEXT_SECONDARY, fontsize=9)
         _style_axis(ax)
 
     # ---- Rolling breach count on the Basel zones
@@ -546,10 +580,11 @@ def plot_backtest (
     for method in basel_methods :
 
         rows = counts.filter(pl.col("Method") == method)
-        is_reference = method == reference_method
+        # The benchmark is dashed: it stays visible where other lines lie on top of it
+        is_reference = method == reference_method or method == "Historical"
         ax.plot(rows[date_column_name].to_numpy(), rows["Count"].to_numpy(), color=METHOD_COLORS[method],
-                linewidth=1.2 if is_reference else 1.6, linestyle="--" if is_reference else "-",
-                label=f"{method} (reference)" if is_reference else method)
+                linewidth=1.3 if is_reference else 1.6, linestyle="--" if is_reference else "-",
+                label=f"{method} (reference)" if method == reference_method else method, zorder=3 if is_reference else 2)
 
     ax.set_ylim(0, y_max)
     ax.set_ylabel(f"Breaches, last {basel_window} days", color=TEXT_SECONDARY, fontsize=9)
@@ -559,12 +594,23 @@ def plot_backtest (
     _style_axis(ax)
 
     fig.suptitle(
-        f"Backtest of the 1-day {alpha:.0%} VaR, forecast each day from the previous days only  "
-        f"(grey = realised PnL, line = -VaR, red ▼ = breach)",
-        x=0.01, ha="left", fontsize=12.5, color=TEXT_PRIMARY,
+        f"Backtest of the 1-day {alpha:.0%} VaR: forecast each evening from past data only, "
+        f"compared with the next day's PnL",
+        x=0.01, y=1 - 0.12 / fig.get_figheight(), va="top", ha="left", fontsize=12.5, color=TEXT_PRIMARY,
     )
 
-    fig.tight_layout(rect=(0, 0, 1, 0.98))
+    legend_handles = [
+
+        plt.Line2D([], [], color="#b3b3b3", linewidth=1.5, label="realised daily PnL"),
+        plt.Line2D([], [], color=TEXT_PRIMARY, linewidth=1.8, label="−VaR forecast (colour = method)"),
+        plt.Line2D([], [], marker="v", linestyle="", color=STATUS_CRITICAL, markersize=7, label="breach: loss > VaR"),
+
+    ]
+
+    # Title and legend placed in inches from the top, so they never collide whatever the figure height
+    height = fig.get_figheight()
+    fig.legend(handles=legend_handles, loc="upper left", bbox_to_anchor=(0.01, 1 - 0.42 / height), ncol=3, fontsize=9)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.75 / height))
     _save_and_show(fig, f"backtest_{int(round(alpha * 100))}{filename_suffix}.png", save, show)
 
     return None
@@ -669,7 +715,7 @@ def plot_stress_tests (
               ("Worst window", "Worst real periods of the history"),
               ("Hypothetical", "Hand-made instant shocks")]
 
-    labels, values, positions, headers = [], [], [], []
+    labels, values, positions, headers, colors = [], [], [], [], []
     y = 0.0
 
     for kind, header in groups :
@@ -687,6 +733,7 @@ def plot_stress_tests (
             days = f"  ({row['Days']} days)" if row["Days"] is not None and kind == "Historical" else ""
             labels.append(f"{row['Scenario']}{days}")
             values.append(row["PnL"])
+            colors.append("#bdbdbd" if kind == "Hypothetical" else "#7a7a7a")      # invented = lighter
             positions.append(y)
             y += 1.0
 
@@ -697,7 +744,7 @@ def plot_stress_tests (
 
     fig, ax = plt.subplots(figsize=(12, 0.42 * len(values) + 2.2))
 
-    ax.barh(positions, values, height=0.68, color="#8c8c8c", edgecolor="white", linewidth=1)
+    ax.barh(positions, values, height=0.68, color=colors, edgecolor="white", linewidth=1)
 
     for yi, value in zip(positions, values) :
 
@@ -733,8 +780,8 @@ def plot_stress_tests (
     ax.set_ylim(positions.min() - 0.8, 0.9)
     ax.set_xlim(min(values.min() * 1.15, 0), max(values.max() * 1.15, 0) + abs(values).max() * 0.02)
     ax.axvline(0, color=TEXT_SECONDARY, linewidth=0.8)
-    ax.xaxis.set_major_formatter(KEUR_FORMATTER)
-    ax.set_xlabel("Portfolio PnL over the scenario (EUR, 1M portfolio)", color=TEXT_SECONDARY)
+    ax.xaxis.set_major_formatter(K_FORMATTER)
+    ax.set_xlabel(f"Portfolio PnL over the scenario ({CURRENCY}, {PORTFOLIO_VALUE_0 / 1e6:,.0f}M portfolio)", color=TEXT_SECONDARY)
     _style_axis(ax, grid_axis="x")
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)

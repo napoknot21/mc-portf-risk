@@ -13,6 +13,7 @@ BASE_DIR_ROOT = Path(__file__).resolve().parent.parent
 # Portfolio variables
 
 PORTFOLIO_VALUE_0 = 1_000_000.00
+CURRENCY = "USD"                    # the ETFs are quoted in USD, so every PnL is in USD
 
 ACTIVE_WEIGHTS = {
 

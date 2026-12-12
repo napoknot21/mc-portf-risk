@@ -29,7 +29,7 @@ from src.config import ACTIVE_WEIGHTS, PORTFOLIO_VALUE_0, N_SIMULATIONS, RANDOM_
 #   scenarios       (100_000, 4)     log return of each asset over the horizon, per path
 #       |  log_returns_to_pnl
 #       v
-#   pnl             (100_000,)       portfolio PnL in EUR, per path
+#   pnl             (100_000,)       portfolio PnL in USD, per path
 #       |  risk.var_es_from_pnl
 #       v
 #   VaR, ES
@@ -420,9 +420,9 @@ def log_returns_to_pnl (
     Example, V0 = 1_000_000, weights = [0.15, 0.15, 0.40, 0.30]:
 
         horizon_log_returns (n_sims, 4)                ->  pnl (n_sims,)
-        [ 0.00351, -0.00962,  0.00846,  0.00464]       ->     3_886 EUR
-        [-0.02054, -0.01619, -0.01541, -0.00356]       ->   -12_640 EUR
-        [ 0.00008, -0.00829,  0.00612,  0.00405]       ->     2_445 EUR
+        [ 0.00351, -0.00962,  0.00846,  0.00464]       ->     3_886 USD
+        [-0.02054, -0.01619, -0.01541, -0.00356]       ->   -12_640 USD
+        [ 0.00008, -0.00829,  0.00612,  0.00405]       ->     2_445 USD
     """
     return portfolio_value_0 * (np.expm1(horizon_log_returns) @ weights)
 
