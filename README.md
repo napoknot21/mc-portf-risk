@@ -233,6 +233,25 @@ The full pipeline takes about 25 s: the backtest about 15 s, the rest a few seco
 risk tables, the contributions, the stress results and the backtest summary, and saves 9 figures
 in `imgs/`.
 
+## Tests
+
+```bash
+python -m pytest
+```
+
+45 tests run in about 6 s on synthetic prices, so they need neither `data/` nor the network
+(the yfinance download is replaced by a stub). They check every building block against an
+independent reference:
+
+| File | Checks |
+|---|---|
+| `test_returns.py` | log returns and PnL against hand computations, bad prices and weights rejected, statistics of a normal sample |
+| `test_risk.py` | VaR / ES on a known sample and against the normal closed form, risk table, ES contributions summing to the portfolio ES |
+| `test_simulation.py` | each simulator reproduces its covariance, 10-day covariance = 10x, Student-t dof fit, EWMA against the RiskMetrics recursion, FHS rescaling, seed reproducibility |
+| `test_backtest.py` | Kupiec reference value (250 days, 10 breaches: LR 12.955), Christoffersen detects clusters, **no look-ahead**: a crash on day k changes no forecast up to day k |
+| `test_stress.py` | shock and crisis-window PnL against price changes, worst day, stressed VaR |
+| `test_download.py` | file validation, and the CSV / XLSX / download fallback order in a temporary folder |
+
 
 ## Configuration
 
@@ -270,19 +289,28 @@ After changing the tickers or the dates, run with `--force-download`.
 │   ├── stress_tests.png
 │   └── var_convergence_1d.png
 ├── main.py                           # pipeline and command line options
+├── pytest.ini                        # test settings
 ├── README.md
 ├── requirements.txt
-└── src
-    ├── backtest.py                   # rolling forecasts, Kupiec / Christoffersen tests
-    ├── config.py                     # all settings
-    ├── data.py                       # CSV loading
-    ├── download.py                   # local file validation, yfinance download
-    ├── plots.py                      # all figures
-    ├── returns.py                    # log returns, portfolio PnL
-    ├── risk.py                       # VaR / ES, risk tables, convergence, ES contributions
-    ├── simulation.py                 # Monte Carlo engine (Normal, Student-t, Bootstrap, EWMA, FHS)
-    ├── stats.py                      # return statistics
-    └── stress.py                     # stress scenarios, stressed VaR
+├── src
+│   ├── backtest.py                   # rolling forecasts, Kupiec / Christoffersen tests
+│   ├── config.py                     # all settings
+│   ├── data.py                       # CSV loading
+│   ├── download.py                   # local file validation, yfinance download
+│   ├── plots.py                      # all figures
+│   ├── returns.py                    # log returns, portfolio PnL
+│   ├── risk.py                       # VaR / ES, risk tables, convergence, ES contributions
+│   ├── simulation.py                 # Monte Carlo engine (Normal, Student-t, Bootstrap, EWMA, FHS)
+│   ├── stats.py                      # return statistics
+│   └── stress.py                     # stress scenarios, stressed VaR
+└── tests                             # pytest suite, synthetic data only
+    ├── conftest.py                   # shared fixtures (synthetic prices)
+    ├── test_backtest.py
+    ├── test_download.py
+    ├── test_returns.py
+    ├── test_risk.py
+    ├── test_simulation.py
+    └── test_stress.py
 ```
 
 ## Limitations (To improve)
