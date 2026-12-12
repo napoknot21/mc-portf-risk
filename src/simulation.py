@@ -356,12 +356,27 @@ def prepare_model_inputs (
     weights = np.array([active_weights[ticker] for ticker in tickers])     # (n_assets,)  [0.15, 0.15, 0.40, 0.30]
     returns = get_log_return_matrix(log_returns, tickers)                   # (n_days, n_assets)
 
+    return {"tickers" : tickers, **estimate_model_inputs(returns, weights)}
+
+
+def estimate_model_inputs (
+
+        returns : np.ndarray,
+        weights : np.ndarray
+
+    ) -> Dict :
+    """
+    Model parameters from a (n_days, n_assets) matrix of daily log returns.
+    Used on the whole history, or on each rolling window of the backtest.
+
+    Returns:
+        Dict : {"weights", "returns", "mu", "cov", "dof"} (see prepare_model_inputs)
+    """
     mu, cov = estimate_mean_cov(returns)                                    # (n_assets,), (n_assets, n_assets)
     dof = fit_student_t_dof(returns @ weights)                              # float, ~3.7
 
     return {
 
-        "tickers" : tickers,
         "weights" : weights,
         "returns" : returns,
         "mu" : mu,

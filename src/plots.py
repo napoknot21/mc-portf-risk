@@ -425,3 +425,122 @@ def plot_risk_comparison (
     _save_and_show(fig, "risk_comparison.png", save, show)
 
     return None
+
+# Status colours (Basel traffic light, breaches). Reserved for states, never for a
+# method; always shown with a text label, never colour alone.
+STATUS_GOOD = "#0aac23"
+STATUS_WARNING = "#fbb315"
+STATUS_CRITICAL = "#dc3c3d"
+
+
+def plot_backtest (
+
+        backtest_df : Optional[pl.DataFrame] = None,
+        summary_df : Optional[pl.DataFrame] = None,
+
+        alpha : float = 0.99,
+        basel_window : int = 250,
+
+        date_column_name : str = "Date",
+
+        save : bool = True,
+        show : bool = True
+
+    ) -> None :
+    """
+    Top panels, one per method: realised daily PnL (grey), the VaR forecast made
+    the day before (method colour, drawn as a loss line), breaches marked in red.
+
+    Bottom panel: number of breaches over the last `basel_window` days for each
+    method, on the Basel traffic-light zones (99% VaR, 250 days):
+    green 0-4, yellow 5-9, red 10+ breaches.
+    """
+    if backtest_df is None or backtest_df.is_empty() :
+
+        print("[-] No backtest results available to plot.")
+        return None
+
+    data = backtest_df.filter(pl.col("Confidence") == alpha).sort(date_column_name)
+
+    if data.is_empty() :
+
+        print(f"[-] No backtest results at {alpha:.0%} to plot.")
+        return None
+
+    methods = [method for method in METHOD_COLORS if method in data["Method"].unique().to_list()]
+
+    fig, axes = plt.subplots(len(methods) + 1, 1, figsize=(13, 2.4 * len(methods) + 3.2), sharex=True,
+                             gridspec_kw={"height_ratios" : [1] * len(methods) + [1.3]})
+
+    # ---- One panel per method: PnL, -VaR, breaches
+    for ax, method in zip(axes[:-1], methods) :
+
+        rows = data.filter(pl.col("Method") == method)
+        dates = rows[date_column_name].to_numpy()
+        breaches = rows["Breach"].to_numpy()
+        pnl = rows["PnL"].to_numpy()
+
+        ax.plot(dates, pnl, color="#b3b3b3", linewidth=0.6, zorder=1)
+        ax.plot(dates, -rows["VaR"].to_numpy(), color=METHOD_COLORS[method], linewidth=1.5, zorder=2)
+        ax.scatter(dates[breaches], pnl[breaches], s=22, marker="v", color=STATUS_CRITICAL,
+                   edgecolor="white", linewidth=0.6, zorder=3)
+
+        title = f"{method}  ·  {int(breaches.sum())} breaches"
+
+        if summary_df is not None :
+
+            stats_row = summary_df.filter((pl.col("Method") == method) & (pl.col("Confidence") == alpha))
+
+            if stats_row.height :
+
+                row = stats_row.row(0, named=True)
+                title += f" ({row['Expected']:.1f} expected)  ·  Kupiec p = {row['p_POF']:.3f}  ·  " \
+                         f"Christoffersen p = {row['p_IND']:.3f}  ·  {row['Verdict'].lower()}"
+
+        ax.set_title(title, loc="left", fontsize=10.5, color=TEXT_PRIMARY)
+        ax.yaxis.set_major_formatter(KEUR_FORMATTER)
+        ax.set_ylabel("PnL (EUR)", color=TEXT_SECONDARY, fontsize=9)
+        _style_axis(ax)
+
+    # ---- Rolling breach count on the Basel zones
+    ax = axes[-1]
+
+    counts = (
+        data.select(date_column_name, "Method", "Breach")
+        .with_columns(pl.col("Breach").cast(pl.Int32).rolling_sum(basel_window).over("Method").alias("Count"))
+        .drop_nulls("Count")
+    )
+
+    y_max = max(12, int(counts["Count"].max()) + 2)
+
+    for low, high, color, label in ((0, 4.5, STATUS_GOOD, "green zone (0-4)"),
+                                    (4.5, 9.5, STATUS_WARNING, "yellow zone (5-9)"),
+                                    (9.5, y_max, STATUS_CRITICAL, "red zone (10+)")) :
+
+        ax.axhspan(low, high, color=color, alpha=0.12, linewidth=0, zorder=0)
+        ax.text(0.005, (low + min(high, y_max)) / 2, label, transform=ax.get_yaxis_transform(),
+                va="center", fontsize=8.5, color=TEXT_SECONDARY)
+
+    for method in methods :
+
+        rows = counts.filter(pl.col("Method") == method)
+        ax.plot(rows[date_column_name].to_numpy(), rows["Count"].to_numpy(), color=METHOD_COLORS[method],
+                linewidth=1.6, label=method)
+
+    ax.set_ylim(0, y_max)
+    ax.set_ylabel(f"Breaches, last {basel_window} days", color=TEXT_SECONDARY, fontsize=9)
+    ax.set_title(f"Basel traffic light: breaches over the last {basel_window} days "
+                 f"(expected {basel_window * (1 - alpha):.1f})", loc="left", fontsize=10.5, color=TEXT_PRIMARY)
+    ax.legend(loc="upper right", ncol=len(methods), frameon=False, fontsize=9)
+    _style_axis(ax)
+
+    fig.suptitle(
+        f"Backtest of the 1-day {alpha:.0%} VaR, forecast each day from the previous days only  "
+        f"(grey = realised PnL, line = -VaR, red ▼ = breach)",
+        x=0.01, ha="left", fontsize=12.5, color=TEXT_PRIMARY,
+    )
+
+    fig.tight_layout(rect=(0, 0, 1, 0.98))
+    _save_and_show(fig, f"backtest_{int(round(alpha * 100))}.png", save, show)
+
+    return None

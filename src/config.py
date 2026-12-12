@@ -33,6 +33,12 @@ RISK_HORIZONS = [1, 10]             # horizons in trading days (10 days = Basel 
 N_SIMULATIONS = 100_000             # number of simulated paths per method
 RANDOM_SEED = 42                    # fixed seed -> reproducible results
 
+# Backtest (rolling 1-day VaR forecasts compared with the realised PnL)
+
+BACKTEST_WINDOW = 500               # estimation window in trading days (~2 years)
+BACKTEST_N_SIMULATIONS = 10_000     # paths per day and per method (refitted every day)
+BACKTEST_SIGNIFICANCE = 0.05        # a test rejects the model if its p-value < 5%
+
 # Different paths
 
 DATA_DIRECTORY_NAME = "data"

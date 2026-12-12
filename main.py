@@ -10,7 +10,10 @@ from src.stats import compute_return_statistics
 from src.config import RISK_HORIZONS
 from src.simulation import run_simulations
 from src.risk import compute_risk_table, print_risk_table, compute_var_convergence
-from src.plots import plot_returns_histogram, plot_pnl_distributions, plot_var_convergence, plot_risk_comparison
+from src.backtest import rolling_var_forecasts, summarize_backtest, print_backtest_summary
+from src.plots import (
+    plot_returns_histogram, plot_pnl_distributions, plot_var_convergence, plot_risk_comparison, plot_backtest,
+)
 
 
 def parse_args () -> argparse.Namespace :
@@ -20,14 +23,15 @@ def parse_args () -> argparse.Namespace :
     parser = argparse.ArgumentParser(description="Monte Carlo portfolio risk pipeline.")
     parser.add_argument("--force-download", action="store_true", help="download the prices again even if local data is valid")
     parser.add_argument("--no-show", action="store_true", help="save the plots without opening them")
+    parser.add_argument("--skip-backtest", action="store_true", help="skip the rolling backtest (the slowest step, ~15 s)")
 
     return parser.parse_args()
 
 
-def main (force_download : bool = False, show_plots : bool = True) -> int :
+def main (force_download : bool = False, show_plots : bool = True, run_backtest : bool = True) -> int :
     """
     Run the pipeline: prices -> log returns -> portfolio PnL -> statistics
-    -> Monte Carlo VaR / ES for each horizon -> plots.
+    -> Monte Carlo VaR / ES for each horizon -> backtest -> plots.
     Returns 0 on success, 1 if a step produced no data.
     """
     if not ensure_data_available(force_download=force_download) :
@@ -83,9 +87,20 @@ def main (force_download : bool = False, show_plots : bool = True) -> int :
     plot_risk_comparison(risk_tables, alpha=0.99, show=show_plots)
     plot_returns_histogram(pnl_df, stats, show=show_plots)
 
+    if run_backtest :
+
+        backtest_df = rolling_var_forecasts(log_returns)
+        summary_df = summarize_backtest(backtest_df)
+
+        if summary_df is None :
+            return 1
+
+        print_backtest_summary(summary_df)
+        plot_backtest(backtest_df, summary_df, alpha=0.99, show=show_plots)
+
     return 0
 
 
 if __name__ == "__main__" :
     args = parse_args()
-    sys.exit(main(force_download=args.force_download, show_plots=not args.no_show))
+    sys.exit(main(force_download=args.force_download, show_plots=not args.no_show, run_backtest=not args.skip_backtest))
